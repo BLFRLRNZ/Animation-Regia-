@@ -14,11 +14,14 @@ Aprire `index.html` da un server web (per esempio GitHub Pages, oppure `python3 
   - *Battute*: i sottotitoli.
 - **Scene** – lo sfondo (un'immagine), il pavimento (orizzonte, punto di fuga, altezza della camera, prospettiva, zona calpestabile, sole), luce e atmosfera.
 - **Personaggi** – le viste della tavola, il disegno piatto «a cel», la camminata e la fisica della stoffa.
-- **Laboratorio** – un manichino 3D da rivestire con i disegni del personaggio visti da otto lati (di fronte, tre quarti, profilo, di spalle):
-  - si carica una tavola con più viste e il programma separa le figure;
-  - ogni figura si appoggia sulla sua vista e si allinea (anche da sola); il manichino si mette in posa come nei disegni e si gonfia fino al loro bordo;
-  - *Pelle unica*: ogni punto del corpo prende il colore da un solo disegno, le cuciture sono lisciate e la differenza di colore si diffonde nelle due zone. Testa e mani mostrano un disegno alla volta, quello del lato da cui si guarda, così il viso è sempre uno solo;
-  - quello che sporge dal corpo (spada, coda dei capelli) resta un foglio piatto.
+- **Laboratorio** – il percorso per fare un personaggio proprio, a passi:
+  1. *I disegni*: si carica una tavola con più viste (di fronte, tre quarti, profilo, di spalle) e il programma separa le figure; ogni figura si appoggia sulla sua vista del manichino 3D e si allinea, anche da sola;
+  2. *Il manichino*: si mette in posa come nei disegni e si gonfia fino al loro bordo;
+  3. *La fusione*: «Il disegno intero segue lo scheletro» – il disegno resta com'è e diventa una rete di punti; il manichino gli sta dietro e decide quali ossa muovono ogni pezzo. In alternativa «Pelle unica sul manichino 3D», con i disegni cuciti sulla superficie;
+  4. *Il movimento*: lo scheletro fa camminare il personaggio; capelli e coda seguono la testa, la spada i fianchi, la gamba e il braccio coperti nel disegno prendono una copia del gemello;
+  5. *Nelle scene*: il personaggio diventa un attore e si sceglie nelle sequenze; cammina sul pavimento della scena, prende la sua luce e fa ombra.
+
+  Il Laboratorio tiene un personaggio alla volta.
 
 ## Come è fatto
 
@@ -27,9 +30,9 @@ Aprire `index.html` da un server web (per esempio GitHub Pages, oppure `python3 
 | `index.html` | Il programma: la schermata e il suo aspetto |
 | `js/studio.js` | I comandi: aree di lavoro, linea del tempo, proprietà, elenchi |
 | `js/studio-modello.js` | Il progetto e i calcoli della linea del tempo (dove sta il personaggio e che cosa inquadra la camera in ogni istante) |
-| `js/studio-palco.js` | Il disegno della scena: pavimento, luce presa dal dipinto, ombre, camera 2D |
+| `js/studio-palco.js` | Il disegno della scena: pavimento, luce presa dal dipinto, ombre, camera 2D; mette in scena anche il personaggio del Laboratorio |
 | `js/tavola.js` | Il personaggio da tavola: viste, scheletro, stoffa, ombre a terra |
-| `js/studio-lab.js` | Il Laboratorio: manichino 3D, lettura delle tavole, allineamento, aderenza e fusione delle viste |
+| `js/studio-lab.js` | Il Laboratorio: manichino 3D, lettura delle tavole, allineamento, aderenza, accoppiamento tra disegno e scheletro, camminata, ritratto per le scene |
 | `js/engine.js`, `js/fisica.js` | Il motore grafico (WebGL) e la fisica |
 | `js/progetto.js` | Il salvataggio |
 | `tavola/` | La ragazza in kimono (viste, versioni piatte, scheletro in `rig.json`) e la strada dei ciliegi |
