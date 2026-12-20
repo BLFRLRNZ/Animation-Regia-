@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Officina delle tavole · Motore anime 2D</title>
+<meta name="claude:search" content="Officina delle tavole del Motore anime 2D: una ragazza in kimono disegnata in quattro viste, con lo scheletro sotto il disegno, cammina in una strada di ciliegi con pagoda e torii, con l'orlo che striscia sul pavimento e l'ombra che cade sul selciato. Lo strumento pavimento fa segnare sul dipinto orizzonte, punto di fuga, sole e zona calpestabile, con una griglia in prospettiva. La camera si sposta e ingrandisce col dito; si regolano passo, ondeggiamento, brezza, disegno piatto a cel e luce.">
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@600&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{ /* lo stesso mondo visivo del motore: la scena riempie lo schermo, i comandi stanno in un pannello sovrapposto */
+  --night:#060816; --panel:rgba(12,15,34,.8); --line:rgba(180,195,255,.17); --ink:#eef0ff; --muted:#a6aed2; --accent:#ff5fa8; --accent2:#56e0ff;
+  --display:"Shippori Mincho","Hiragino Mincho ProN","Yu Mincho",Georgia,serif;
+  --body:"Zen Kaku Gothic New","Hiragino Sans","Segoe UI",system-ui,sans-serif;
+  color-scheme:dark;
+}
+html,body{height:100%;margin:0}
+body{background:var(--night);color:var(--ink);font:400 15px/1.45 var(--body);overflow:hidden;-webkit-font-smoothing:antialiased}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#stage,#sopra{position:fixed;inset:0;width:100%;height:100%;display:block}
+#stage{background:var(--night)}
+#sopra{z-index:2;touch-action:none;cursor:grab}
+#sopra.attrezzo{cursor:crosshair}
+.scrim{position:fixed;left:0;right:0;top:0;height:96px;background:linear-gradient(rgba(4,6,18,.78),rgba(4,6,18,0));pointer-events:none;z-index:4}
+.bar{position:fixed;left:0;right:0;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:10px 16px;box-sizing:border-box}
+.brand{display:flex;flex-direction:column;line-height:1.15;min-width:0;margin-right:auto;overflow:hidden}
+.brand strong{font:600 19px/1.15 var(--display);letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand span{font-size:12px;color:var(--muted);letter-spacing:.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.btn{flex:none;font:500 14px/1 var(--body);color:var(--ink);background:rgba(14,18,40,.62);border:1px solid var(--line);border-radius:999px;padding:0 16px;height:36px;
+  display:inline-flex;align-items:center;gap:8px;cursor:pointer;text-decoration:none;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.btn:hover{border-color:rgba(200,215,255,.4)}
+.btn[aria-expanded="true"]{background:var(--ink);color:#0b0e22;border-color:transparent}
+.stato{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);margin:0;padding:10px 18px;border-radius:999px;background:rgba(10,13,30,.78);border:1px solid var(--line);font-size:14px;z-index:3;max-width:86vw;text-align:center}
+</style>
+<canvas id="stage" role="img" aria-label="Scena animata: una ragazza in kimono, disegnata, cammina in una strada di ciliegi verso la pagoda"></canvas>
+<canvas id="sopra" aria-hidden="true"></canvas>
+<div class="scrim"></div>
+<header class="bar">
+  <div class="brand"><strong>Officina delle tavole</strong><span>Motore anime 2D · personaggi disegnati in tutte le viste</span></div>
+  <a class="btn" href="classico.html" aria-label="Torna al motore">Motore</a>
+  <button class="btn" id="btnPanel" type="button" aria-expanded="true" aria-controls="panel">Comandi</button>
+</header>
+<p class="stato" id="stato" role="status">Carico le tavole…</p>
+
+<style>
+.sheet{position:fixed;z-index:6;right:12px;top:64px;bottom:12px;width:min(340px,calc(100% - 24px));box-sizing:border-box;overflow:auto;overscroll-behavior:contain;
+  background:var(--panel);border:1px solid var(--line);border-radius:16px;-webkit-backdrop-filter:blur(16px) saturate(1.2);backdrop-filter:blur(16px) saturate(1.2);
+  padding:14px 16px 20px;display:flex;flex-direction:column;gap:20px}
+@media (max-width:640px){.sheet{left:0;right:0;top:auto;bottom:0;width:auto;max-height:52%;border-radius:18px 18px 0 0;border-width:1px 0 0}}
+.sheet header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sheet h2{margin:0;font:600 18px/1.2 var(--display);letter-spacing:.02em}
+.sheet h3{margin:0 0 10px;font:700 12px/1 var(--body);letter-spacing:.06em;color:var(--muted)}
+.sheet p{margin:0 0 10px;font-size:13px;color:var(--muted);max-width:44ch}
+.x{width:36px;height:36px;border-radius:50%;border:1px solid var(--line);background:transparent;color:var(--ink);font:400 20px/1 var(--body);cursor:pointer}
+.chips,.acts{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font:500 14px/1 var(--body);color:var(--ink);background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:999px;padding:11px 14px;cursor:pointer}
+.chip[aria-pressed="true"]{background:var(--accent);border-color:transparent;color:#22061a;font-weight:700}
+.tempo{height:4px;border-radius:2px;background:rgba(255,255,255,.08);margin-top:12px;overflow:hidden}
+.tempo i{display:block;height:100%;width:0;background:var(--accent2)}
+.rows{display:flex;flex-direction:column;gap:8px}
+.row{display:grid;grid-template-columns:96px minmax(0,1fr) 44px;align-items:center;gap:10px;font-size:14px}
+.row output{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;font-size:13px}
+input[type=range]{width:100%;height:32px;margin:0;accent-color:var(--accent);background:transparent}
+.layers{display:flex;flex-direction:column}
+.layer{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:10px;padding:9px 0;border-top:1px solid rgba(180,195,255,.09);font-size:14px;cursor:pointer}
+.layer:first-child{border-top:0}
+.layer small{color:var(--muted);font-size:12px}
+input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent2)}
+.sheet p.small{margin:10px 0 0;font-size:12px}
+</style>
+<aside id="panel" class="sheet" aria-label="Comandi dell'officina delle tavole">
+  <header><h2>Officina delle tavole</h2><button class="x" id="btnClose" type="button" aria-label="Chiudi i comandi">×</button></header>
+
+  <section>
+    <h3>Personaggio</h3>
+    <p>La ragazza in kimono: le quattro viste della tua tavola (profilo, tre quarti, fronte, spalle), ognuna con il suo scheletro. Il disegno resta il tuo: le ossa lo piegano, mentre orlo, maniche, fiocco e nappe si muovono con la fisica della stoffa.</p>
+  </section>
+
+  <section>
+    <h3>Scena</h3>
+    <div class="chips" id="scene" role="group" aria-label="Scena">
+      <button class="chip" type="button" data-scena="strada" aria-pressed="true">La strada dei ciliegi</button>
+      <button class="chip" type="button" data-scena="volta" aria-pressed="false">Cammina e si volta</button>
+    </div>
+    <p class="small" id="desc"></p>
+    <div class="acts" style="margin-top:12px">
+      <button class="btn" id="btnCapo" type="button">Da capo</button>
+      <button class="btn" id="btnPausa" type="button">Pausa</button>
+    </div>
+    <div class="tempo" aria-hidden="true"><i id="barra"></i></div>
+  </section>
+
+  <section id="secCamera">
+    <h3>Camera</h3>
+    <p>Trascina la scena per spostare la camera; con due dita (o la rotellina) avvicini e allontani. Il dipinto e la ragazza si muovono insieme, così lei resta sul pavimento.</p>
+    <div class="acts"><button class="btn" id="btnAuto" type="button" aria-pressed="true">Camera automatica</button></div>
+  </section>
+
+  <section>
+    <h3>Camminata</h3>
+    <div class="rows">
+      <div class="row"><label for="rPassi">Passi al secondo</label><input type="range" id="rPassi" min="0.7" max="2.2" step="0.05" value="1.1"><output id="oPassi" for="rPassi"></output></div>
+      <div class="row"><label for="rLato">Ondeggiamento</label><input type="range" id="rLato" min="0" max="3" step="0.1" value="1"><output id="oLato" for="rLato"></output></div>
+      <div class="row"><label for="rSu">Su e giù</label><input type="range" id="rSu" min="0" max="2.5" step="0.1" value="1"><output id="oSu" for="rSu"></output></div>
+      <div class="row"><label for="rBrezza">Brezza</label><input type="range" id="rBrezza" min="0" max="2.5" step="0.1" value="1"><output id="oBrezza" for="rBrezza"></output></div>
+    </div>
+    <p class="small">I valori a 100% sono quelli della passeggiata tranquilla. Le regolazioni restano salvate su questo dispositivo.</p>
+  </section>
+
+  <section id="secPav">
+    <h3>Pavimento</h3>
+    <p>Il pavimento dice al motore dov'è il suolo nel dipinto: lì la ragazza appoggia l'orlo, lì cadono le ombre.</p>
+    <div class="acts"><button class="btn" id="btnPav" type="button">Imposta il pavimento</button></div>
+    <p class="small" id="pavStato"></p>
+  </section>
+
+  <section>
+    <h3>Aspetto</h3>
+    <div class="layers">
+      <label class="layer"><input type="checkbox" id="cPiatto" checked><span>Disegno piatto</span><small>colori pieni, come un cel</small></label>
+      <label class="layer"><input type="checkbox" id="cLuce" checked><span>Luce della strada</span><small>ombra delle case e sole</small></label>
+      <label class="layer"><input type="checkbox" id="cStoffa" checked><span>Fisica della stoffa</span><small>orlo, maniche, nappe</small></label>
+    </div>
+  </section>
+</aside>
+
+<style>
+.pav{display:flex;flex-direction:column;gap:16px}
+.pav ol{margin:0;padding-left:18px;font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:6px}
+.pav ol b{color:var(--ink);font-weight:500}
+.legenda{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:0}
+</style>
+<aside id="pannelloPav" class="sheet pav" aria-label="Strumento pavimento" hidden>
+  <header><h2>Pavimento</h2><button class="btn" id="btnFatto" type="button">Fatto</button></header>
+  <ol>
+    <li><span class="legenda" style="background:#ffd24a"></span><b>Orizzonte</b>: trascina la linea gialla dove la strada sparisce in lontananza.</li>
+    <li><span class="legenda" style="background:#ff5a5a"></span><b>Fuga</b>: trascina il punto rosso dove si incontrano le righe del selciato.</li>
+    <li><span class="legenda" style="background:#56e0ff"></span><b>Griglia</b>: con la prospettiva fai combaciare i quadrati con le pietre (quadrati da un metro).</li>
+    <li><b>Ragazza</b>: spostala sul pavimento. L'orizzonte taglia ogni persona in piedi all'altezza della camera: regola l'altezza finché lei sta bene accanto a porte e lanterne.</li>
+    <li><span class="legenda" style="background:#ffb648"></span><b>Sole</b>: trascinalo da dove arriva la luce; le ombre cadono dall'altra parte.</li>
+  </ol>
+  <div class="rows">
+    <div class="row"><label for="rAltezza">Altezza della camera</label><input type="range" id="rAltezza" min="0.4" max="3" step="0.05" value="1.2"><output id="oAltezza" for="rAltezza"></output></div>
+    <div class="row"><label for="rProsp">Prospettiva</label><input type="range" id="rProsp" min="0.45" max="1.8" step="0.01" value="0.89"><output id="oProsp" for="rProsp"></output></div>
+  </div>
+  <section>
+    <h3>Dove si cammina</h3>
+    <p>Tocca il dipinto per segnare i bordi della zona su cui si può camminare; trascina i punti per correggerli.</p>
+    <div class="acts">
+      <button class="btn" id="btnArea" type="button" aria-pressed="false">Segna la zona</button>
+      <button class="btn" id="btnTogli" type="button">Togli l'ultimo punto</button>
+      <button class="btn" id="btnSvuota" type="button">Svuota</button>
+    </div>
+  </section>
+  <div class="acts"><button class="btn" id="btnIniziali" type="button">Valori iniziali</button></div>
+  <p class="small" id="pavSalva"></p>
+</aside>
+
+<script src="js/engine.js"></script>
+<script src="js/progetto.js"></script>
+<script src="js/fisica.js"></script>
+<script src="js/tavola.js"></script>
+<script src="js/officina-tavole.js"></script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>

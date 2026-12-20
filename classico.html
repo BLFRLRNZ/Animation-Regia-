@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motore anime 2D</title>
+<link rel="artifact-thumbnail" href="thumb.jpg">
+<meta name="claude:search" content="Motore grafico per anime 2D, settima tappa: regia. Mostra una strada di città di notte sotto la pioggia con un personaggio fatto a pezzi che cammina, si gira, tira un pugno a una pila di scatole, si abbassa, lancia una lattina e parla: la bocca si muove sulle sillabe della battuta, con sottotitolo, e il viso cambia espressione (neutra, sorriso, tristezza, rabbia, sorpresa). Nell'officina della regia si mettono in fila le inquadrature di una scena (campo lungo, figura intera, piano americano, mezzo busto, primo piano), ognuna con il suo movimento di camera, l'inclinazione, il passaggio (stacco, dissolvenza, nero), quello che fa il personaggio, la battuta, un lampo, la durata e il rallentatore, e si riproduce la scena intera a tutto schermo. Nell'officina delle battute si scrivono le battute e si sceglie l'espressione di ognuna; nell'officina dei movimenti si creano movimenti nuovi mettendo in posa il personaggio in pochi momenti chiave; nell'officina del personaggio si carica un foglio con i pezzi disegnati e le teste delle espressioni; nell'officina delle scene si sostituiscono le immagini dei livelli. Il progetto si salva da solo. Pensato per iPad e computer, con una versione ridotta per telefono.">
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@600&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{ /* Un solo mondo visivo, notturno: la scena riempie lo schermo, i comandi stanno in un pannello sovrapposto */
+  --night:#060816; --panel:rgba(12,15,34,.8); --line:rgba(180,195,255,.17); --ink:#eef0ff; --muted:#a6aed2; --accent:#ff5fa8; --accent2:#56e0ff;
+  --display:"Shippori Mincho","Hiragino Mincho ProN","Yu Mincho",Georgia,serif;
+  --body:"Zen Kaku Gothic New","Hiragino Sans","Segoe UI",system-ui,sans-serif;
+  color-scheme:dark;
+}
+html,body{height:100%;margin:0}
+body{background:var(--night);color:var(--ink);font:400 15px/1.45 var(--body);overflow:hidden;-webkit-font-smoothing:antialiased}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--accent2);outline-offset:2px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#stage{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab;background:var(--night)}
+#stage:active{cursor:grabbing}
+.scrim{position:fixed;left:0;right:0;top:0;height:96px;background:linear-gradient(rgba(4,6,18,.78),rgba(4,6,18,0));pointer-events:none;z-index:4}
+.bar{position:fixed;left:0;right:0;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:10px 16px;box-sizing:border-box;
+  --claude-color:var(--ink);--claude-background:rgba(14,18,40,.62);--claude-radius:999px;--claude-height:36px;--claude-font-family:var(--body)}
+.brand{display:flex;flex-direction:column;line-height:1.15;min-width:0;margin-right:auto;overflow:hidden}
+.brand strong{font:600 19px/1.15 var(--display);letter-spacing:.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand span{font-size:12px;color:var(--muted);letter-spacing:.06em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.btn{flex:none;font:500 14px/1 var(--body);color:var(--ink);background:rgba(14,18,40,.62);border:1px solid var(--line);border-radius:999px;padding:0 16px;height:36px;
+  display:inline-flex;align-items:center;gap:8px;cursor:pointer;-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.btn:hover{border-color:rgba(200,215,255,.4)}
+.btn[aria-expanded="true"]{background:var(--ink);color:#0b0e22;border-color:transparent}
+.note{position:fixed;left:16px;top:58px;margin:0;font-size:12px;letter-spacing:.05em;color:rgba(232,236,255,.66);text-shadow:0 1px 8px #000;pointer-events:none;z-index:3}
+.hint{position:fixed;left:50%;bottom:78px;transform:translateX(-50%);margin:0;padding:8px 16px;border-radius:999px;background:rgba(10,13,30,.7);border:1px solid var(--line);
+  font-size:13px;white-space:nowrap;pointer-events:none;z-index:3;transition:opacity .8s}
+.hint.off{opacity:0}
+.fps{position:fixed;left:16px;top:80px;margin:0;font-size:12px;font-variant-numeric:tabular-nums;color:#ffe9a8;text-shadow:0 1px 8px #000;pointer-events:none;z-index:3}
+#bones{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
+.actions{position:fixed;left:50%;bottom:4px;transform:translateX(-50%);z-index:5;display:flex;gap:10px;max-width:calc(100% - 16px);box-sizing:border-box;padding:8px 8px 12px;overflow-x:auto;scrollbar-width:none}
+.actions::-webkit-scrollbar{display:none}
+.act{flex:none;font:700 15px/1 var(--body);color:#fff;background:#d4273b;border:1px solid rgba(255,255,255,.25);border-radius:999px;height:46px;padding:0 20px;cursor:pointer;
+  box-shadow:0 6px 22px rgba(0,0,0,.5);white-space:nowrap;touch-action:manipulation}
+.act.alt{background:rgba(14,18,40,.82);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.act:active{transform:translateY(1px)}
+.act.go{width:46px;padding:0;font-size:20px;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+@media (max-width:430px){.actions{gap:8px}.act{height:44px;padding:0 12px;font-size:14px}.act.go{width:42px;padding:0;font-size:19px}}
+@media (max-width:640px) and (orientation:portrait){.hint{bottom:auto;top:104px}}
+.sub{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:3;margin:0;width:max-content;max-width:min(86vw,820px);box-sizing:border-box;text-align:center;pointer-events:none;
+  font:700 clamp(17px,2.5vw,27px)/1.3 var(--body);color:#fff;letter-spacing:.01em;text-wrap:balance;
+  text-shadow:0 0 3px #05060f,0 0 3px #05060f,0 2px 0 #05060f,0 -2px 0 #05060f,2px 0 0 #05060f,-2px 0 0 #05060f,0 3px 12px rgba(0,0,0,.8)}
+/* la scena riprodotta: restano solo l'immagine, i sottotitoli e il pulsante per fermarla */
+#ghost,#fade{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
+#fade{background:#000;opacity:0}
+#filmStop{position:fixed;right:16px;top:12px;z-index:7;opacity:.72}
+body.play-on .bar,body.play-on .scrim,body.play-on .actions,body.play-on .hint,body.play-on .note,body.play-on .fps,body.play-on .sheet,body.play-on #bones{display:none}
+body.play-on #stage{cursor:default}
+body.play-on .sub{left:50%;bottom:7%;max-width:min(86vw,820px)}
+#err{position:fixed;inset:0;z-index:2;display:grid;place-items:center;padding:24px;background:var(--night);text-align:center}
+#err p{max-width:36ch;margin:0;color:var(--ink);font-size:16px}
+</style>
+<canvas id="stage" role="img" aria-label="Scena animata: una strada di città di notte sotto la pioggia, con un personaggio che può camminare, parlare, cambiare espressione, tirare un pugno, abbassarsi e lanciare un oggetto"></canvas>
+<canvas id="bones" aria-hidden="true"></canvas>
+<div class="scrim"></div>
+<claude-header class="bar">
+  <div class="brand"><strong>Motore anime</strong><span>Tappa 7 · regia</span></div>
+  <button class="btn" id="btnFilm" type="button" hidden>Riproduci</button>
+  <button class="btn" id="btnPanel" type="button" aria-expanded="false" aria-controls="panel">Comandi</button>
+</claude-header>
+<canvas id="ghost" aria-hidden="true" hidden></canvas>
+<div id="fade" aria-hidden="true"></div>
+<button class="btn" id="filmStop" type="button" hidden>Ferma</button>
+<p class="note" id="note">Scena di prova · disegni provvisori</p>
+<p class="fps" id="fps" hidden></p>
+<p class="hint" id="hint">Premi «Parla»: il personaggio dice una battuta</p>
+<p class="sub" id="sub" aria-live="polite" hidden></p>
+<div class="actions" id="actions" role="group" aria-label="Azioni del personaggio">
+  <button class="act alt go" id="goLeft" type="button" aria-label="Cammina verso sinistra (tieni premuto)">←</button>
+  <button class="act alt go" id="goRight" type="button" aria-label="Cammina verso destra (tieni premuto)">→</button>
+  <button class="act alt" id="actTalk" type="button">Parla</button>
+  <button class="act" id="actPunch" type="button">Pugno</button>
+  <button class="act alt" id="actCrouch" type="button">Abbassati</button>
+  <button class="act alt" id="actThrow" type="button">Lancia</button>
+</div>
+<div id="err" hidden><p>Questo browser non riesce ad avviare la grafica accelerata (WebGL), che serve al motore. Prova ad aprire la pagina con un altro browser o su un altro dispositivo.</p></div>
+
+<style>
+.sheet{position:fixed;z-index:6;right:12px;top:64px;bottom:12px;width:min(340px,calc(100% - 24px));box-sizing:border-box;overflow:auto;overscroll-behavior:contain;
+  background:var(--panel);border:1px solid var(--line);border-radius:16px;-webkit-backdrop-filter:blur(16px) saturate(1.2);backdrop-filter:blur(16px) saturate(1.2);
+  padding:14px 16px 20px;display:flex;flex-direction:column;gap:20px}
+@media (max-width:640px){.sheet{left:0;right:0;top:auto;bottom:0;width:auto;max-height:60%;border-radius:18px 18px 0 0;border-width:1px 0 0}}
+.sheet header{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.sheet h2{margin:0;font:600 18px/1.2 var(--display);letter-spacing:.02em}
+.sheet h3{margin:0 0 10px;font:700 11px/1 var(--body);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.sheet p{margin:0 0 10px;font-size:13px;color:var(--muted);max-width:44ch}
+.x{width:36px;height:36px;border-radius:50%;border:1px solid var(--line);background:transparent;color:var(--ink);font:400 20px/1 var(--body);cursor:pointer}
+.rows{display:flex;flex-direction:column;gap:8px}
+.row{display:grid;grid-template-columns:76px minmax(0,1fr) 40px;align-items:center;gap:10px;font-size:14px}
+.row output{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums;font-size:13px}
+input[type=range]{width:100%;height:28px;margin:0;accent-color:var(--accent);background:transparent}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{font:500 14px/1 var(--body);color:var(--ink);background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:999px;padding:9px 14px;cursor:pointer}
+.chip[aria-pressed="true"]{background:var(--accent);border-color:transparent;color:#22061a;font-weight:700}
+.layers{display:flex;flex-direction:column}
+.layer{display:grid;grid-template-columns:22px minmax(0,1fr) auto;align-items:center;gap:10px;padding:7px 0;border-top:1px solid rgba(180,195,255,.09);font-size:14px;cursor:pointer}
+.layer:first-child{border-top:0}
+.layer small{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+input[type=checkbox]{width:18px;height:18px;margin:0;accent-color:var(--accent2)}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.vh:focus-visible+.btn,.btn:has(+.vh:focus-visible){outline:2px solid var(--accent2);outline-offset:2px}
+</style>
+<aside id="panel" class="sheet" aria-label="Comandi della scena" hidden>
+  <header><h2>Comandi della scena</h2><button class="x" id="btnClose" type="button" aria-label="Chiudi i comandi">×</button></header>
+
+  <section>
+    <h3>Officine</h3>
+    <p>Qui costruisci il tuo anime: la regia della scena, le battute e i movimenti del personaggio, i suoi disegni e le immagini della scena. Nell'officina delle tavole recitano i personaggi disegnati in tutte le viste, con lo scheletro sotto il disegno.</p>
+    <div class="acts">
+      <button class="btn" id="btnRegia" type="button" disabled>Officina della regia</button>
+      <button class="btn" id="btnTalk" type="button" disabled>Officina delle battute</button>
+      <button class="btn" id="btnMoves" type="button" disabled>Officina dei movimenti</button>
+      <button class="btn" id="btnLab" type="button" disabled>Officina del personaggio</button>
+      <button class="btn" id="btnScene" type="button" disabled>Officina delle scene</button>
+      <a class="btn" id="btnTavole" href="officina-tavole.html" style="text-decoration:none">Officina delle tavole</a>
+    </div>
+    <p id="projState" role="status"></p>
+  </section>
+
+  <section>
+    <h3>Personaggio</h3>
+    <p>Per farlo camminare tocca un punto della strada, oppure tieni premute le frecce in basso (sul computer anche i tasti freccia). Con «Parla» dice una dopo l'altra le battute scritte nell'officina delle battute. Le azioni sono fatte di poche pose chiave: i fotogrammi in mezzo, i passi, la bocca, i capelli, la sciarpa e gli oggetti li calcola il motore.</p>
+    <div class="layers">
+      <label class="layer"><input type="checkbox" id="cadence"><span>Cadenza da anime</span><small>12 pose al secondo</small></label>
+      <label class="layer"><input type="checkbox" id="skeleton"><span>Mostra lo scheletro</span><small>ossa e molle</small></label>
+    </div>
+    <div class="acts gap"><button class="btn" id="btnBoxes" type="button">Porta qui le scatole</button></div>
+    <p id="noPhys" class="gap" hidden>Gli oggetti da colpire non si sono caricati. Riapri la pagina con la connessione attiva.</p>
+  </section>
+
+  <section>
+    <h3>Atmosfera</h3>
+    <div class="rows">
+      <div class="row"><label for="rain">Pioggia</label><input type="range" id="rain" min="0" max="100" value="70"><output id="rainOut" for="rain">70</output></div>
+      <div class="row"><label for="wind">Vento</label><input type="range" id="wind" min="-100" max="100" value="-30"><output id="windOut" for="wind">← 30</output></div>
+      <div class="row"><label for="fog">Nebbia</label><input type="range" id="fog" min="0" max="100" value="50"><output id="fogOut" for="fog">50</output></div>
+      <div class="row"><label for="bloom">Bagliore</label><input type="range" id="bloom" min="0" max="100" value="50"><output id="bloomOut" for="bloom">50</output></div>
+      <div class="row"><label for="wet">Riflessi</label><input type="range" id="wet" min="0" max="100" value="75"><output id="wetOut" for="wet">75</output></div>
+    </div>
+  </section>
+
+  <section>
+    <h3>Tavolozza</h3>
+    <div class="chips" id="grades">
+      <button class="chip" type="button" data-look="cupa" aria-pressed="true">Notte cupa</button>
+      <button class="chip" type="button" data-look="sotto" aria-pressed="false">Sotterraneo</button>
+      <button class="chip" type="button" data-look="neon" aria-pressed="false">Neon</button>
+      <button class="chip" type="button" data-look="fredda" aria-pressed="false">Fredda</button>
+      <button class="chip" type="button" data-look="ambra" aria-pressed="false">Ambra</button>
+      <button class="chip" type="button" data-look="bn" aria-pressed="false">Bianco e nero</button>
+    </div>
+  </section>
+
+  <section>
+    <h3>Camera</h3>
+    <p>In modalità libera trascina per spostarti di lato; con due dita o con la rotella ti avvicini e ti allontani.</p>
+    <div class="chips" id="cams">
+      <button class="chip" type="button" data-cam="actor" aria-pressed="true">Sul personaggio</button>
+      <button class="chip" type="button" data-cam="auto" aria-pressed="false">Panoramica</button>
+      <button class="chip" type="button" data-cam="free" aria-pressed="false">Libera</button>
+    </div>
+  </section>
+
+  <section>
+    <h3>Livelli</h3>
+    <p>Ogni livello è un'immagine a una distanza diversa dalla camera. Spegnili uno alla volta per vedere come è costruita la scena.</p>
+    <div class="layers" id="layers"></div>
+  </section>
+
+  <section>
+    <h3>Effetti</h3>
+    <div class="layers">
+      <label class="layer"><input type="checkbox" id="lightning" checked><span>Lampi con fotogramma d'impatto</span><small>ogni tanto</small></label>
+      <label class="layer"><input type="checkbox" id="sound"><span>Suoni</span><small>pioggia e colpi</small></label>
+      <label class="layer"><input type="checkbox" id="fpsOn"><span>Contatore di fotogrammi</span><small>al secondo</small></label>
+    </div>
+    <div class="acts gap"><button class="btn" id="btnFlash" type="button">Fai un lampo adesso</button></div>
+  </section>
+
+  <section>
+    <h3>Il tuo fondale</h3>
+    <p id="bdText">Per dare un'occhiata veloce a un'immagine intera: la vedrai con pioggia, nebbia, bagliore e movimento di camera, senza personaggio. Non viene salvata: per costruire la scena usa l'officina delle scene.</p>
+    <div class="acts">
+      <input class="vh" type="file" id="file" accept="image/*"><label class="btn" for="file">Carica un'immagine</label>
+      <button class="btn" id="btnReset" type="button" hidden>Torna alla scena di prova</button>
+    </div>
+  </section>
+</aside>
+
+<style>
+.row.wide{grid-template-columns:76px minmax(0,1fr) 64px}
+.gap,.sheet p.gap,.sheet h3.gap{margin-top:12px}
+.lab{position:fixed;inset:0;z-index:8;background:#070916;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,46%) minmax(0,1fr)}
+.labbar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.labbar h2{margin:0;font:600 18px/1.2 var(--display);letter-spacing:.02em}
+.labwork{position:relative;min-height:0;background:#0b0e20}
+.labwork canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.labzoom{position:absolute;right:10px;bottom:10px;display:flex;gap:6px}
+.labzoom .btn{min-width:40px;padding:6px 12px;background:rgba(12,15,34,.86)}
+.labside{min-height:0;overflow:auto;overscroll-behavior:contain;padding:14px 16px 20px;display:flex;flex-direction:column;gap:14px;border-top:1px solid var(--line)}
+.labside h3{margin:0 0 10px;font:700 11px/1 var(--body);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+.labside h3.gap{margin-top:14px}
+.labside .chip{padding:8px 12px}
+.labside p{margin:0;font-size:13px;color:var(--muted);max-width:52ch}
+.labside .act{position:static}
+.chip i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:1px;box-shadow:0 0 0 1px rgba(0,0,0,.35)}
+.chip[aria-pressed="true"],.btn[aria-pressed="true"]{background:var(--accent);border-color:transparent;color:#22061a;font-weight:700}
+.btn:disabled{opacity:.45;cursor:default}
+/* tablet in verticale: l'officina sta in alto e sotto resta la scena con il personaggio */
+@media (orientation:portrait) and (min-width:600px) and (min-height:700px){
+  .lab{bottom:42%;border-bottom:1px solid var(--line);grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:auto minmax(0,1fr)}
+  .labbar{grid-column:1/-1}
+  .labside{border-top:0;border-left:1px solid var(--line)}
+  .only-phone{display:none}
+  body.lab-open .hint{display:none}
+}
+/* schermo largo ma basso o stretto (telefono in orizzontale, finestra piccola): foglio e comandi affiancati, a tutto schermo */
+@media (orientation:landscape) and (min-width:600px) and (max-width:999px){
+  .lab{grid-template-columns:minmax(0,1fr) 300px;grid-template-rows:auto minmax(0,1fr)}
+  .labbar{grid-column:1/-1}
+  .labside{border-top:0;border-left:1px solid var(--line)}
+}
+/* iPad in orizzontale e computer: foglio a sinistra, comandi accanto, scena dal vivo nella striscia a destra */
+@media (orientation:landscape) and (min-width:1000px){
+  .lab{--strip:clamp(340px,30vw,480px);right:var(--strip);border-right:1px solid var(--line);grid-template-columns:minmax(0,1fr) clamp(280px,26vw,340px);grid-template-rows:auto minmax(0,1fr)}
+  .labbar{grid-column:1/-1}
+  .labside{border-top:0;border-left:1px solid var(--line)}
+  .only-phone{display:none}
+  body.lab-open .actions{left:calc(100% - clamp(340px,30vw,480px) / 2);max-width:calc(clamp(340px,30vw,480px) - 12px);gap:8px}
+  body.lab-open .actions .act{height:44px;padding:0 12px;font-size:14px}
+  body.lab-open .actions .act.go{width:42px;padding:0;font-size:19px}
+  body.lab-open .hint{display:none}
+  body.lab-open .sub{left:calc(100% - clamp(340px,30vw,480px) / 2);max-width:calc(clamp(340px,30vw,480px) - 24px);font-size:17px;z-index:9}
+}
+</style>
+<section id="lab" class="lab" aria-label="Officina del personaggio" hidden>
+  <header class="labbar"><h2>Officina del personaggio</h2><button class="x" id="labClose" type="button" aria-label="Chiudi l'officina">×</button></header>
+  <div class="labwork">
+    <canvas id="labCanvas" aria-label="Foglio con i pezzi del personaggio"></canvas>
+    <div class="labzoom" role="group" aria-label="Ingrandimento del foglio">
+      <button class="btn" id="labOut" type="button" aria-label="Rimpicciolisci il foglio">−</button>
+      <button class="btn" id="labFit" type="button">Adatta</button>
+      <button class="btn" id="labIn" type="button" aria-label="Ingrandisci il foglio">+</button>
+    </div>
+  </div>
+  <div class="labside">
+    <p id="labHelp"></p>
+    <div id="labPick">
+      <div class="chips" id="labParts" role="group" aria-label="Pezzi del corpo"></div>
+      <h3 class="gap">Teste delle espressioni</h3>
+      <div class="chips" id="labHeads" role="group" aria-label="Teste delle espressioni"></div>
+      <h3 class="gap">Zone del viso</h3>
+      <div class="chips" id="labZones" role="group" aria-label="Zone del viso"></div>
+    </div>
+    <div class="acts">
+      <input class="vh" type="file" id="labFile" accept="image/*"><label class="btn" for="labFile">Carica il tuo foglio</label>
+      <button class="btn" id="labPivot" type="button" aria-pressed="false" hidden>Segna il collo</button>
+      <button class="btn" id="labDrop" type="button" hidden>Togli questo riquadro</button>
+      <button class="btn" id="labDefault" type="button" hidden>Torna al provvisorio</button>
+    </div>
+    <div id="labTune" hidden>
+      <h3>Ritocchi</h3>
+      <div class="rows">
+        <label class="layer"><input type="checkbox" id="labKey"><span>Togli il colore di sfondo</span><small>quello dell'angolo</small></label>
+        <label class="layer"><input type="checkbox" id="labAll"><span>Toglilo anche dentro i pezzi</span><small>per il verde</small></label>
+        <div class="row"><label for="labTol">Tolleranza</label><input type="range" id="labTol" min="5" max="160" value="48"><span></span></div>
+        <div class="row"><label for="lab-head">Testa</label><input type="range" id="lab-head" min="50" max="200" value="100"><span></span></div>
+        <div class="row"><label for="lab-fist">Mano</label><input type="range" id="lab-fist" min="50" max="200" value="100"><span></span></div>
+        <div class="row"><label for="lab-shoe">Scarpa</label><input type="range" id="lab-shoe" min="50" max="200" value="100"><span></span></div>
+      </div>
+    </div>
+    <p class="only-phone">Su iPad o computer hai più spazio e vedi il personaggio muoversi accanto mentre lavori.</p>
+    <div class="acts"><button class="act" id="labTry" type="button">Prova nella scena</button></div>
+    <p id="labStatus" role="status"></p>
+  </div>
+</section>
+
+<aside id="scenePanel" class="sheet" aria-label="Officina delle scene" hidden>
+  <header><h2>Officina delle scene</h2><button class="x" id="scClose" type="button" aria-label="Chiudi l'officina">×</button></header>
+  <section>
+    <h3>Livelli</h3>
+    <p>Scegli un livello e sostituisci il disegno con una tua immagine. I livelli lontani si muovono meno di quelli vicini quando la camera scorre.</p>
+    <div class="chips" id="scLayers"></div>
+    <p id="scInfo" class="gap"></p>
+    <div class="acts">
+      <input class="vh" type="file" id="scFile" accept="image/*"><label class="btn" for="scFile" id="scFileLabel">Carica un'immagine</label>
+      <button class="btn" id="scRestore" type="button" hidden>Ripristina il provvisorio</button>
+    </div>
+    <div class="rows gap" id="scSliders" hidden>
+      <div class="row wide" id="scRowZ"><label for="scZ">Distanza</label><input type="range" id="scZ"><output id="scZOut" for="scZ"></output></div>
+      <div class="row wide"><label for="scH">Altezza</label><input type="range" id="scH"><output id="scHOut" for="scH"></output></div>
+      <div class="row wide"><label for="scDy">Su e giù</label><input type="range" id="scDy"><output id="scDyOut" for="scDy"></output></div>
+      <div class="row wide"><label for="scDx">Di lato</label><input type="range" id="scDx"><output id="scDxOut" for="scDx"></output></div>
+    </div>
+  </section>
+  <section>
+    <h3>Personaggio</h3>
+    <div class="rows"><div class="row wide"><label for="scActor">Posizione</label><input type="range" id="scActor" min="-20" max="20" step="0.5" value="-1"><output id="scActorOut" for="scActor"></output></div></div>
+  </section>
+  <section>
+    <h3>Atmosfera</h3>
+    <p>Pioggia, vento, nebbia, bagliore, riflessi e tavolozza si regolano nei Comandi: fanno parte della scena e vengono salvati con lei.</p>
+  </section>
+  <p id="scStatus" role="status"></p>
+</aside>
+
+<style>
+input[type=text]{width:100%;box-sizing:border-box;height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--ink);font:500 14px/1 var(--body)}
+body.pose-open #stage{cursor:default}
+body.pose-open .actions,body.pose-open .hint,body.pose-open .note{display:none}
+@media (max-width:640px){#movePanel{height:44%;max-height:none}}
+</style>
+<aside id="movePanel" class="sheet" aria-label="Officina dei movimenti" hidden>
+  <header><h2>Officina dei movimenti</h2><button class="x" id="mvClose" type="button" aria-label="Chiudi l'officina">×</button></header>
+  <section>
+    <p id="mvIntro"></p>
+    <div class="chips" id="mvList"></div>
+    <div id="mvStart" class="gap" hidden>
+      <p>Da dove vuoi partire?</p>
+      <div class="chips" id="mvExamples"></div>
+    </div>
+  </section>
+  <section id="mvEdit" hidden>
+    <h3>Pose chiave</h3>
+    <div class="chips" id="mvKeys"></div>
+    <div class="acts gap">
+      <button class="act" id="mvPlay" type="button">Prova</button>
+      <button class="btn" id="mvUndo" type="button" disabled>Annulla</button>
+      <button class="btn" id="mvDelKey" type="button">Togli la posa</button>
+    </div>
+    <div class="rows gap"><div class="row wide"><label for="mvScrub">Scorri</label><input type="range" id="mvScrub" min="0" max="1000" value="0" aria-label="Scorri il movimento nel tempo"><output id="mvScrubOut" for="mvScrub"></output></div></div>
+  </section>
+  <section id="mvKey" hidden>
+    <h3 id="mvKeyTitle">Posa 1</h3>
+    <p id="mvPicked"></p>
+    <div class="rows">
+      <div class="row wide"><label for="mvDt">Tempo</label><input type="range" id="mvDt" min="0.05" max="1.5" step="0.05" aria-label="Tempo per arrivare a questa posa"><output id="mvDtOut" for="mvDt"></output></div>
+      <div class="row wide"><label for="mvTwist">Spalle</label><input type="range" id="mvTwist" min="-100" max="100" step="5" aria-label="Rotazione delle spalle"><output id="mvTwistOut" for="mvTwist"></output></div>
+    </div>
+    <p class="gap">Come ci arriva:</p>
+    <div class="chips" id="mvEase"></div>
+    <div class="acts gap">
+      <button class="btn" id="mvElbow" type="button" hidden>Piega il gomito al contrario</button>
+      <button class="btn" id="mvRest" type="button">Rimetti in piedi</button>
+    </div>
+  </section>
+  <section id="mvWhole" hidden>
+    <h3>Tutto il movimento</h3>
+    <div class="rows">
+      <div class="row wide"><label for="mvName">Nome</label><input type="text" id="mvName" maxlength="20" autocomplete="off" spellcheck="false"><span></span></div>
+      <div class="row wide"><label for="mvBack">Ritorno</label><input type="range" id="mvBack" min="0.1" max="1.5" step="0.05" aria-label="Tempo per tornare a riposo"><output id="mvBackOut" for="mvBack"></output></div>
+      <label class="layer"><input type="checkbox" id="mvContact"><span>Mani e piedi spingono gli oggetti</span><small>fisica</small></label>
+    </div>
+    <div class="acts gap">
+      <button class="btn" id="mvBoxes" type="button">Rimetti a posto le scatole</button>
+      <button class="btn" id="mvDelete" type="button">Elimina il movimento</button>
+    </div>
+  </section>
+  <p id="mvStatus" role="status"></p>
+</aside>
+
+<style>
+textarea{width:100%;box-sizing:border-box;min-height:64px;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--ink);font:500 15px/1.35 var(--body);resize:vertical}
+textarea::placeholder{color:rgba(166,174,210,.7)}
+.chip:disabled{opacity:.4;cursor:default}
+body.talk-open .sub{left:calc((100% - 364px) / 2);max-width:min(calc(100% - 420px),820px);bottom:30px}
+@media (max-width:640px){
+  #talkPanel{height:46%;max-height:none;gap:14px}
+  #tkIntro,#tkExprLabel{display:none}
+  #tkExpr{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-top:10px}
+  #tkExpr::-webkit-scrollbar{display:none}
+  #tkExpr .chip{flex:none}
+  #tkText{min-height:56px}
+  body.talk-open .sub{left:50%;max-width:92vw;bottom:calc(46% + 12px)}
+}
+</style>
+<aside id="talkPanel" class="sheet" aria-label="Officina delle battute" hidden>
+  <header><h2>Officina delle battute</h2><button class="x" id="tkClose" type="button" aria-label="Chiudi l'officina">×</button></header>
+  <section>
+    <p id="tkIntro">Scrivi che cosa dice il personaggio e scegli con che faccia lo dice: la bocca la muove il motore, seguendo le sillabe.</p>
+    <div class="chips" id="tkList" role="group" aria-label="Battute"></div>
+  </section>
+  <section>
+    <h3 id="tkTitle">Battuta</h3>
+    <label class="vh" for="tkText">Che cosa dice</label>
+    <textarea id="tkText" maxlength="140" rows="2" placeholder="Scrivi qui la battuta. Vuota: cambia solo l'espressione." autocomplete="off"></textarea>
+    <p class="gap" id="tkExprLabel">Espressione:</p>
+    <div class="chips" id="tkExpr" role="group" aria-label="Espressione"></div>
+    <div class="acts gap">
+      <button class="act" id="tkPlay" type="button">Prova</button>
+      <button class="btn" id="tkDelete" type="button">Elimina la battuta</button>
+    </div>
+    <p id="tkNote" class="gap" hidden></p>
+  </section>
+  <section>
+    <h3>Quando parla</h3>
+    <div class="layers">
+      <label class="layer"><input type="checkbox" id="tkSub" checked><span>Sottotitoli</span><small>la battuta scritta</small></label>
+      <label class="layer"><input type="checkbox" id="tkNear" checked><span>Stacco sul viso nella scena</span><small>mentre parla</small></label>
+      <label class="layer" id="tkVoiceRow" hidden><input type="checkbox" id="tkVoice"><span>Voce di prova</span><small>quella del dispositivo</small></label>
+    </div>
+  </section>
+  <p id="tkStatus" role="status"></p>
+</aside>
+
+<style>
+.sheet p.small{margin:8px 0 0;font-size:12px}
+#filmPanel .row.wide{grid-template-columns:76px minmax(0,1fr) 78px}
+@media (max-width:640px){#filmPanel{height:46%;max-height:none;gap:14px}}
+</style>
+<aside id="filmPanel" class="sheet" aria-label="Officina della regia" hidden>
+  <header><h2>Officina della regia</h2><button class="x" id="rgClose" type="button" aria-label="Chiudi l'officina">×</button></header>
+  <section>
+    <p id="rgIntro"></p>
+    <div class="chips" id="rgList" role="group" aria-label="Inquadrature"></div>
+    <div class="acts gap">
+      <button class="act" id="rgPlay" type="button">Riproduci tutto</button>
+      <button class="btn" id="rgTry" type="button">Prova questa</button>
+    </div>
+    <div class="acts gap" id="rgEmpty" hidden><button class="btn" id="rgExample" type="button">Parti da un esempio</button></div>
+  </section>
+  <section id="rgShot" hidden>
+    <h3 id="rgTitle">Inquadratura 1</h3>
+    <p>Quanto è stretta:</p>
+    <div class="chips" id="rgSize" role="group" aria-label="Quanto è stretta l'inquadratura"></div>
+    <p class="gap">Che cosa fa la camera:</p>
+    <div class="chips" id="rgCam" role="group" aria-label="Movimento della camera"></div>
+    <div class="rows gap">
+      <label class="layer"><input type="checkbox" id="rgHand"><span>Camera a mano</span><small>trema appena</small></label>
+      <div class="row wide"><label for="rgTilt">Inclinata</label><input type="range" id="rgTilt" min="-12" max="12" step="1" value="0" aria-label="Inclinazione della camera"><output id="rgTiltOut" for="rgTilt"></output></div>
+    </div>
+    <p class="gap">Come ci si arriva:</p>
+    <div class="chips" id="rgTrans" role="group" aria-label="Passaggio dall'inquadratura di prima"></div>
+  </section>
+  <section id="rgDo" hidden>
+    <h3>Che cosa succede</h3>
+    <p>Il personaggio:</p>
+    <div class="chips" id="rgAct" role="group" aria-label="Azione del personaggio"></div>
+    <div class="rows gap" id="rgDistRow" hidden><div class="row wide"><label for="rgDist">Strada</label><input type="range" id="rgDist" min="-10" max="10" step="0.5" value="3" aria-label="Quanta strada fa, e da che parte"><output id="rgDistOut" for="rgDist"></output></div></div>
+    <p class="gap">Battuta:</p>
+    <div class="chips" id="rgLine" role="group" aria-label="Battuta"></div>
+    <p class="small" id="rgLineText" hidden></p>
+    <div id="rgExprBox">
+      <p class="gap">Espressione:</p>
+      <div class="chips" id="rgExpr" role="group" aria-label="Espressione"></div>
+    </div>
+    <div class="rows gap"><label class="layer"><input type="checkbox" id="rgBolt"><span>Un lampo</span><small>appena comincia</small></label></div>
+  </section>
+  <section id="rgTime" hidden>
+    <h3>Tempo</h3>
+    <div class="rows">
+      <div class="row wide"><label for="rgDur">Durata</label><input type="range" id="rgDur" min="0" max="10" step="0.5" value="0" aria-label="Durata dell'inquadratura"><output id="rgDurOut" for="rgDur"></output></div>
+      <div class="row wide" id="rgHoldRow"><label for="rgHold">Pausa</label><input type="range" id="rgHold" min="0" max="3" step="0.1" value="0.6" aria-label="Pausa alla fine dell'inquadratura"><output id="rgHoldOut" for="rgHold"></output></div>
+    </div>
+    <p class="gap">Velocità:</p>
+    <div class="chips" id="rgSpeed" role="group" aria-label="Velocità"></div>
+    <p class="gap">Nella fila:</p>
+    <div class="acts">
+      <button class="btn" id="rgEarlier" type="button">Sposta prima</button>
+      <button class="btn" id="rgLater" type="button">Sposta dopo</button>
+      <button class="btn" id="rgCopy" type="button">Duplica</button>
+      <button class="btn" id="rgDelete" type="button">Elimina</button>
+    </div>
+  </section>
+  <section id="rgWhole" hidden>
+    <h3>Tutta la scena</h3>
+    <p>All'inizio il personaggio guarda:</p>
+    <div class="chips" id="rgStart" role="group" aria-label="Da che parte guarda all'inizio"></div>
+    <p class="small">Parte dal punto scelto nell'officina delle scene.</p>
+  </section>
+  <p id="rgStatus" role="status"></p>
+</aside>
+
+<script src="https://cdn.jsdelivr.net/npm/matter-js@0.19.0/build/matter.min.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/fisica.js"></script>
+<script src="js/personaggio.js"></script>
+<script src="js/scena-pioggia.js"></script>
+<script src="js/progetto.js"></script>
+<script src="js/officine.js"></script>
+<script src="js/mosse.js"></script>
+<script src="js/battute.js"></script>
+<script src="js/regia.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

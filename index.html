@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Motore anime 2D</title>
+<meta name="claude:search" content="Animation Regia, il programma di montaggio del Motore anime 2D: tre aree di lavoro (Sequenza, Scene, Personaggi), l'anteprima al centro, le proprietà di fianco e la linea del tempo in basso con le piste Camera, Personaggio e Battute. Si fa camminare, voltare e aspettare un personaggio disegnato su uno sfondo dipinto, si scelgono le inquadrature, si scrivono i sottotitoli e si imposta il pavimento della scena. Interfaccia scura da programma di animazione, simile a un editor video.">
+<link rel="artifact-thumbnail" href="thumb.jpg">
+<link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@600&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* Un programma di montaggio: tavolo scuro e neutro, perché i colori si giudicano nell'anteprima. Rosa per quello che è scelto,
+   un colore per pista (camera azzurra, personaggio rosa, battute ocra). Tutto sta in una schermata, senza pannelli che si aprono sopra. */
+:root{color-scheme:dark;--fondo:#0d0f16;--pannello:#151823;--pannello2:#1c2030;--riga:#2b3045;--riga2:#20243a;--testo:#e9ebf5;--tenue:#9ba3bf;
+  --accento:#ff5fa8;--camera:#4cc7e6;--attore:#ff7fb5;--battuta:#f2c14e;--ok:#72d391;--allarme:#ffb454;
+  --ui:"Zen Kaku Gothic New","Hiragino Sans","Segoe UI",system-ui,sans-serif;--titolo:"Shippori Mincho","Hiragino Mincho ProN",Georgia,serif}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--fondo);color:var(--testo);font:400 14px/1.45 var(--ui);overflow:hidden;-webkit-font-smoothing:antialiased}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid var(--camera);outline-offset:1px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+button,input,select,textarea{font:inherit;color:inherit}
+.b{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:32px;padding:0 12px;border-radius:8px;border:1px solid var(--riga);background:var(--pannello2);cursor:pointer;white-space:nowrap}
+.b:hover{border-color:#454c6b}.b:disabled{opacity:.4;cursor:default}
+.b.primo{background:var(--accento);border-color:transparent;color:#2a0a1b;font-weight:700}
+.b[aria-pressed=true]{background:var(--testo);color:#10121b;border-color:transparent;font-weight:500}
+@media (pointer:coarse){.b{min-height:40px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+#app{display:grid;height:100dvh;grid-template-columns:minmax(0,1fr) 312px;grid-template-rows:auto minmax(120px,34%) minmax(0,1fr) auto;
+  grid-template-areas:"barra barra" "palco lista" "palco prop" "tempo tempo"}
+#app:not([data-area=sequenza]) .tempo{display:none}
+@media (min-width:1280px){#app{grid-template-columns:236px minmax(0,1fr) 320px;grid-template-rows:auto minmax(0,1fr) auto;grid-template-areas:"barra barra barra" "lista palco prop" "tempo tempo tempo"}}
+@media (max-width:860px){body{overflow:auto}#app{display:flex;flex-direction:column;height:auto;min-height:100dvh}
+  .palco{order:1;position:sticky;top:0;z-index:5}.tempo{order:2}.prop{order:3}.lista{order:4}}
+.barra{grid-area:barra;display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--pannello);border-bottom:1px solid var(--riga);flex-wrap:wrap}
+.marca{display:flex;flex-direction:column;line-height:1.1;margin-right:4px}
+.marca strong{font:600 17px/1.1 var(--titolo);letter-spacing:.02em}
+.marca span{font-size:11px;color:var(--tenue)}
+#nomeProgetto{width:150px;height:32px;padding:0 8px;border-radius:8px;border:1px solid transparent;background:transparent;font-weight:500}
+#nomeProgetto:hover,#nomeProgetto:focus{border-color:var(--riga);background:var(--pannello2)}
+.aree{display:flex;gap:2px;padding:3px;border-radius:10px;background:var(--fondo);border:1px solid var(--riga)}
+.aree button{min-height:30px;padding:0 14px;border:0;border-radius:7px;background:transparent;color:var(--tenue);font-weight:500;cursor:pointer}
+.aree button[aria-selected=true]{background:var(--accento);color:#2a0a1b;font-weight:700}
+.spazio{flex:1}
+.salva{font-size:12px;color:var(--tenue);display:inline-flex;align-items:center;gap:6px}
+.salva::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--tenue)}
+.salva[data-stato=ok]::before{background:var(--ok)}.salva[data-stato=no]::before{background:var(--allarme)}
+@media (max-width:860px){#nomeProgetto{display:none}.spazio{display:none}.aree{order:5;width:100%}.aree button{flex:1}}
+</style>
+<div id="app" data-area="sequenza">
+<header class="barra">
+  <div class="marca"><strong>Animation Regia</strong><span>Motore anime 2D</span></div>
+  <label class="vh" for="nomeProgetto">Nome del progetto</label>
+  <input id="nomeProgetto" type="text" maxlength="60" autocomplete="off" spellcheck="false">
+  <nav class="aree" role="tablist" aria-label="Aree di lavoro">
+    <button type="button" role="tab" data-area="sequenza" aria-selected="true">Sequenza</button>
+    <button type="button" role="tab" data-area="scene" aria-selected="false">Scene</button>
+    <button type="button" role="tab" data-area="personaggi" aria-selected="false">Personaggi</button>
+  </nav>
+  <span class="spazio"></span>
+  <button class="b" id="btnAnnulla" type="button" disabled>Annulla</button>
+  <button class="b" id="btnRipeti" type="button" disabled>Ripeti</button>
+  <span class="salva" id="salva" role="status"></span>
+  <button class="b" id="btnGuida" type="button">Guida</button>
+</header>
+
+<style>
+.palco{grid-area:palco;display:flex;flex-direction:column;background:#07080d;min-height:0}
+.cornice{flex:1;min-height:0;display:grid;place-items:center;container-type:size;padding:10px}
+.quadro{position:relative;width:min(100cqw - 20px,(100cqh - 20px)*16/9);aspect-ratio:16/9;background:#000;border-radius:6px;overflow:hidden;box-shadow:0 0 0 1px var(--riga);container-type:inline-size}
+.quadro canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#sopra{touch-action:none}
+.modo{position:absolute;left:8px;top:8px;display:flex;gap:6px}
+.modo .b{min-height:28px;padding:0 10px;font-size:12.5px;background:rgba(13,15,22,.78);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
+.modo .b[aria-pressed=true]{background:var(--testo)}
+.modo.destra{left:auto;right:8px}
+.sottotitolo{position:absolute;left:8%;right:8%;bottom:6%;margin:0;text-align:center;font:500 3cqw/1.3 var(--ui);color:#fff;text-shadow:0 0 .35em #000,0 .08em .2em #000,0 0 .1em #000;pointer-events:none}
+.avviso{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);margin:0;padding:8px 16px;border-radius:999px;background:rgba(13,15,22,.85);border:1px solid var(--riga);font-size:13px;max-width:86%;text-align:center}
+.dritta{margin:0;padding:7px 14px;font-size:12.5px;color:var(--tenue);background:var(--pannello);border-top:1px solid var(--riga);min-height:33px}
+.palco:fullscreen .dritta,.palco:fullscreen .modo:not(.destra){display:none}
+.palco:fullscreen .cornice{padding:0}.palco:fullscreen .quadro{width:min(100cqw,100cqh*16/9);border-radius:0;box-shadow:none}
+@media (max-width:860px){.cornice{display:block;padding:0;container-type:normal}.quadro{width:100%;border-radius:0}}
+</style>
+<main class="palco" id="palco" aria-label="Anteprima">
+  <div class="cornice">
+    <div class="quadro" id="quadro">
+      <canvas id="scena" role="img" aria-label="Anteprima della scena"></canvas>
+      <canvas id="sopra" aria-hidden="true"></canvas>
+      <div class="modo" id="modo">
+        <button class="b" id="mInq" type="button" aria-pressed="true">Inquadratura</button>
+        <button class="b" id="mTutta" type="button" aria-pressed="false">Tutta la scena</button>
+        <button class="b" id="mVedi" type="button" hidden>Vedi tutto lo sfondo</button>
+      </div>
+      <div class="modo destra"><button class="b" id="btnSchermo" type="button">Schermo intero</button></div>
+      <p class="sottotitolo" id="sottotitolo" hidden></p>
+      <p class="avviso" id="avviso" role="status">Apro il progetto…</p>
+    </div>
+  </div>
+  <p class="dritta" id="dritta"></p>
+</main>
+
+<style>
+.lista,.prop{background:var(--pannello);overflow:auto;overscroll-behavior:contain;padding:12px}
+.lista{grid-area:lista;border-left:1px solid var(--riga);border-bottom:1px solid var(--riga)}
+.prop{grid-area:prop;border-left:1px solid var(--riga)}
+@media (min-width:1280px){.lista{border-left:0;border-right:1px solid var(--riga);border-bottom:0}}
+@media (max-width:860px){.lista,.prop{border:0;border-top:1px solid var(--riga);overflow:visible}}
+.lista h2,.prop h2{margin:0 0 10px;font:700 12px/1 var(--ui);letter-spacing:.05em;color:var(--tenue)}
+.voci{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}
+.voce{display:flex;align-items:center;gap:8px;width:100%;min-height:38px;padding:5px 10px;border-radius:8px;border:1px solid transparent;background:transparent;text-align:left;cursor:pointer}
+.voce:hover{background:var(--pannello2)}
+.voce[aria-current=true]{background:var(--pannello2);border-color:var(--accento)}
+.voce b{font-weight:500;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.voce small{color:var(--tenue);font-size:12px;font-variant-numeric:tabular-nums}
+.voce img{width:44px;height:26px;object-fit:cover;border-radius:4px;background:#000}
+.azioni{display:flex;flex-wrap:wrap;gap:6px}
+.nota{margin:8px 0 0;font-size:12.5px;color:var(--tenue)}
+.prop h3{margin:0 0 8px;font:700 15px/1.2 var(--ui)}
+.prop section{padding:12px 0;border-top:1px solid var(--riga2);display:flex;flex-direction:column;gap:10px}
+.prop section:first-of-type{border-top:0;padding-top:0}
+.campo{display:flex;flex-direction:column;gap:4px}
+.campo label,.campo .eti{font-size:12.5px;color:var(--tenue)}
+.campo input[type=text],.campo select,.campo textarea{width:100%;min-height:34px;padding:6px 8px;border-radius:8px;border:1px solid var(--riga);background:var(--fondo)}
+.campo textarea{min-height:64px;resize:vertical}
+.campo.riga{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 10px}
+.campo.riga input[type=range]{grid-column:1/-1;width:100%;height:26px;margin:0;accent-color:var(--accento)}
+.campo.riga output{font-size:12.5px;font-variant-numeric:tabular-nums}
+.spunta{display:grid;grid-template-columns:18px minmax(0,1fr);gap:2px 10px;align-items:center;cursor:pointer}
+.spunta input{width:18px;height:18px;margin:0;accent-color:var(--accento)}
+.spunta small{grid-column:2;color:var(--tenue);font-size:12px}
+.dato{display:flex;justify-content:space-between;gap:10px;font-size:13px}.dato span:first-child{color:var(--tenue)}
+.passi{margin:0;padding-left:18px;font-size:12.5px;color:var(--tenue);display:flex;flex-direction:column;gap:5px}
+.passi b{color:var(--testo);font-weight:500}
+.pallino{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+</style>
+<aside class="lista" id="lista" aria-label="Elenco"></aside>
+<aside class="prop" id="prop" aria-label="Proprietà"></aside>
+
+<style>
+.tempo{grid-area:tempo;background:var(--pannello);border-top:1px solid var(--riga);-webkit-user-select:none;user-select:none}
+.trasporto{display:flex;align-items:center;gap:8px;padding:8px 12px;flex-wrap:wrap}
+.orologio{font:500 14px/1 var(--ui);font-variant-numeric:tabular-nums;min-width:118px}
+.orologio span{color:var(--tenue)}
+.gruppo{display:flex;align-items:center;gap:6px;padding-left:12px;margin-left:4px;border-left:1px solid var(--riga);flex-wrap:wrap}
+.gruppo>span{font-size:12.5px;color:var(--tenue)}
+.punto{flex:none;width:9px;height:9px;border-radius:3px}
+.piste{display:grid;grid-template-columns:128px minmax(0,1fr);border-top:1px solid var(--riga)}
+.nomi{display:grid;grid-template-rows:22px repeat(3,36px);border-right:1px solid var(--riga)}
+.nomi div{display:flex;align-items:center;gap:8px;padding:0 12px;font-size:13px;border-top:1px solid var(--riga2)}
+.nomi div:first-child{border-top:0;font-size:11.5px;color:var(--tenue)}
+.scorri{overflow-x:auto;overflow-y:hidden;touch-action:pan-x}
+.nastro{position:relative;height:130px;min-width:100%}
+.righello{position:absolute;left:0;right:0;top:0;height:22px;cursor:ew-resize;touch-action:none}
+.righello i{position:absolute;top:0;bottom:0;border-left:1px solid var(--riga);padding-left:4px;font:normal 11px/22px var(--ui);color:var(--tenue);font-variant-numeric:tabular-nums}
+.corsia{position:absolute;left:0;right:0;height:36px;border-top:1px solid var(--riga2)}
+.blocco{position:absolute;top:4px;height:28px;padding:0 9px;border-radius:6px;border:1px solid;font-size:12.5px;line-height:26px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer}
+.blocco.camera{background:rgba(76,199,230,.16);border-color:rgba(76,199,230,.55)}
+.blocco.azione{background:rgba(255,127,181,.16);border-color:rgba(255,127,181,.55)}
+.blocco.battuta{background:rgba(242,193,78,.16);border-color:rgba(242,193,78,.6);touch-action:none;cursor:grab}
+.blocco.partenza{background:var(--pannello2);border-color:var(--riga);color:var(--tenue);border-radius:6px 0 0 6px}
+.blocco[aria-pressed=true]{color:#10121b;font-weight:700;box-shadow:0 0 0 2px #fff}
+.blocco.camera[aria-pressed=true]{background:var(--camera)}.blocco.azione[aria-pressed=true],.blocco.partenza[aria-pressed=true]{background:var(--attore)}.blocco.battuta[aria-pressed=true]{background:var(--battuta)}
+.maniglia{position:absolute;right:0;top:0;bottom:0;width:12px;cursor:ew-resize;touch-action:none}
+.maniglia::after{content:"";position:absolute;right:3px;top:7px;bottom:7px;width:2px;border-radius:1px;background:currentColor;opacity:.55}
+.testina{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:#fff;pointer-events:none;z-index:2}
+.testina::before{content:"";position:absolute;left:-5px;top:0;border:6px solid transparent;border-top:8px solid #fff}
+@media (max-width:860px){.piste{grid-template-columns:92px minmax(0,1fr)}.nomi div{padding:0 8px;font-size:12px}.gruppo{padding-left:0;margin-left:0;border-left:0;width:100%}}
+</style>
+<section class="tempo" id="tempo" aria-label="Linea del tempo">
+  <div class="trasporto">
+    <button class="b" id="btnInizio" type="button">Torna all'inizio</button>
+    <button class="b primo" id="btnSuona" type="button">Riproduci</button>
+    <span class="orologio" id="orologio" aria-live="off"></span>
+    <label class="spunta" style="grid-template-columns:18px auto"><input type="checkbox" id="ciclo"><span>Ripeti a ciclo</span></label>
+    <div class="gruppo" role="group" aria-label="Aggiungi alla sequenza">
+      <span>Aggiungi:</span>
+      <button class="b" type="button" data-agg="cammina"><i class="punto" style="background:var(--attore)"></i>Cammina</button>
+      <button class="b" type="button" data-agg="gira"><i class="punto" style="background:var(--attore)"></i>Si volta</button>
+      <button class="b" type="button" data-agg="aspetta"><i class="punto" style="background:var(--attore)"></i>Aspetta</button>
+      <button class="b" type="button" data-agg="camera"><i class="punto" style="background:var(--camera)"></i>Inquadratura</button>
+      <button class="b" type="button" data-agg="battuta"><i class="punto" style="background:var(--battuta)"></i>Battuta</button>
+    </div>
+    <span class="spazio"></span>
+    <button class="b" id="zMeno" type="button" aria-label="Stringi la linea del tempo">−</button>
+    <button class="b" id="zPiu" type="button" aria-label="Allarga la linea del tempo">+</button>
+  </div>
+  <div class="piste">
+    <div class="nomi">
+      <div>Secondi</div>
+      <div><i class="punto" style="background:var(--camera)"></i>Camera</div>
+      <div><i class="punto" style="background:var(--attore)"></i>Personaggio</div>
+      <div><i class="punto" style="background:var(--battuta)"></i>Battute</div>
+    </div>
+    <div class="scorri" id="scorri"><div class="nastro" id="nastro"></div></div>
+  </div>
+</section>
+</div>
+
+<style>
+.guida{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:16px;background:rgba(5,6,10,.72)}
+.guida article{width:min(560px,100%);max-height:100%;overflow:auto;padding:22px 24px;border-radius:14px;background:var(--pannello);border:1px solid var(--riga)}
+.guida h2{margin:0 0 4px;font:600 22px/1.2 var(--titolo)}
+.guida p{margin:0 0 14px;color:var(--tenue)}
+.guida ol{margin:0 0 16px;padding-left:20px;display:flex;flex-direction:column;gap:9px}
+.guida li b{font-weight:700}
+.guida .azioni{justify-content:space-between;align-items:center}
+.guida a{color:var(--tenue);font-size:12.5px}
+</style>
+<div class="guida" id="guida" role="dialog" aria-modal="true" aria-labelledby="guidaTitolo" hidden>
+  <article>
+    <h2 id="guidaTitolo">Come si lavora qui</h2>
+    <p>Un progetto è fatto di scene, personaggi e sequenze. Le tre aree di lavoro stanno in alto.</p>
+    <ol>
+      <li><b>Sequenza</b> è dove giri. Al centro vedi l'anteprima, in basso la linea del tempo con tre piste: Camera, Personaggio e Battute.</li>
+      <li>Con <b>Aggiungi</b> metti un blocco sulla linea del tempo: il personaggio cammina, si volta o aspetta; la camera cambia inquadratura; compare una battuta.</li>
+      <li>Tocca un blocco per sceglierlo: di fianco compaiono le sue <b>proprietà</b>. I punti di partenza e di arrivo si trascinano nell'anteprima.</li>
+      <li>In <b>Scene</b> carichi i tuoi sfondi e imposti il pavimento, così il personaggio poggia a terra con la grandezza giusta.</li>
+      <li>In <b>Personaggi</b> guardi le viste del personaggio e regoli camminata, stoffa e disegno.</li>
+    </ol>
+    <div class="azioni"><a href="classico.html">Apri la versione precedente del motore</a><button class="b primo" id="guidaChiudi" type="button">Ho capito</button></div>
+  </article>
+</div>
+
+<input class="vh" type="file" id="fileSfondo" accept="image/*" tabindex="-1" aria-hidden="true">
+<script src="js/engine.js"></script>
+<script src="js/fisica.js"></script>
+<script src="js/progetto.js"></script>
+<script src="js/tavola.js"></script>
+<script src="js/studio-modello.js"></script>
+<script src="js/studio-palco.js"></script>
+<script src="js/studio.js"></script>
+</body>
+</html>
