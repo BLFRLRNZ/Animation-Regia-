@@ -48,7 +48,8 @@ function iniziale() {
     v: 1, nome: 'Il mio anime',
     scene: [{ id: 'strada', nome: 'La strada dei ciliegi', sfondo: { file: 'tavola/scena.png' }, pav: copia(PAV_STRADA), luce: true, petali: true, brezza: 1 }],
     personaggi: [{ id: 'kimono', nome: 'La ragazza in kimono', rig: 'tavola/rig.json', piatto: true, lato: 1, su: 1, stoffa: true,
-      posa: { dietro: { braccioS: 6, braccioD: -6, avambraccioS: 2, avambraccioD: -2 } } }],
+      posa: { dietro: { braccioS: 6, braccioD: -6, avambraccioS: 2, avambraccioD: -2 } } },
+      { id: 'lab', nome: 'Il samurai', tipo: 'manichino' }],
     sequenze: [
       { id: 'passeggiata', nome: 'Passeggiata verso la pagoda', scena: 'strada',
         attore: { personaggio: 'kimono', inizio: { u: 0.641, v: 0.97, verso: 'spalle' },
@@ -182,7 +183,10 @@ function stato(pn, t) {
       const n = tr.giro.length;
       let verso = tr.verso0;
       for (let j = 0; j < n; j++) if (tau >= (j + 0.5) / n * tr.dur) verso = tr.giro[j];
-      return { X: tr.da[0], Z: tr.da[1], verso, ph: tr.ph0, w: 0, passo: s.passo, i };
+      // per chi sa girarsi davvero (il personaggio sul manichino): l'angolo, che passa liscio da un verso al successivo
+      const A = [tr.verso0].concat(tr.giro).map(v => (VERSO[v] || VERSO.fronte).ang), pos = clamp(tau / tr.dur, 0, 1) * n, j = Math.min(n - 1, Math.floor(pos));
+      const gradi = (A[j] + (((A[j + 1] - A[j] + 540) % 360) - 180) * smooth(pos - j) + 360) % 360;
+      return { X: tr.da[0], Z: tr.da[1], verso, gradi, ph: tr.ph0, w: 0, passo: s.passo, i };
     }
     return { X: tr.da[0], Z: tr.da[1], verso: tr.verso0, ph: tr.ph0, w: 0, passo: s.passo, i };
   }

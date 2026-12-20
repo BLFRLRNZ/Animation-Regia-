@@ -66,13 +66,19 @@ void main() {
 }`;
 /* Un disegno steso su un foglio piatto che passa per il centro del corpo: serve per appoggiarlo in trasparenza mentre si
    allinea, e per mostrare quello che sporge dal corpo (spada, coda dei capelli), che il manichino non può portare. */
-const VQ = `attribute vec3 aP; attribute vec2 aT; uniform vec4 uCam, uOtt; uniform vec3 uTorna; varying vec2 vT;
+const VQ = `attribute vec3 aP, aT; uniform vec4 uCam, uOtt; uniform vec3 uTorna; varying vec2 vT; varying float vDietro;
 ${GIRA}
-void main() { vec3 p = aP; if (uTorna.x != 0.0) { float c = cos(uTorna.x), s = sin(uTorna.x); vec2 d = p.xz - uTorna.yz; p.xz = uTorna.yz + vec2(d.x * c + d.y * s, d.y * c - d.x * s); }
-  vec3 v = gira(p - vec3(0.0, uOtt.z, 0.0)); vT = aT; gl_Position = vec4(v.x * uOtt.x, v.y * uOtt.y, -v.z * 0.4, 1.0); }`;
-const FQ = `precision highp float; uniform sampler2D uAtl, uFuori; uniform vec4 uCella; uniform vec2 uAlfa, uTaglio; varying vec2 vT;
-void main() { if (uTaglio.y > 0.5 && ((uTaglio.y < 1.5) != (vT.y < uTaglio.x))) discard;   // solo sopra o solo sotto il collo
-  vec2 c = uCella.xy + vT * vec2(0.25, 0.5); gl_FragColor = texture2D(uAtl, c) * (uAlfa.x * (uAlfa.y > 0.5 ? texture2D(uFuori, c).a : 1.0)); }`;
+void main() { vec3 p = aP; float t = uTorna.x * aT.z; if (t != 0.0) { float c = cos(t), s = sin(t); vec2 d = p.xz - uTorna.yz; p.xz = uTorna.yz + vec2(d.x * c + d.y * s, d.y * c - d.x * s); }
+  vec3 v = gira(p - vec3(0.0, uOtt.z, 0.0)); vT = aT.xy; vDietro = aT.z; gl_Position = vec4(v.x * uOtt.x, v.y * uOtt.y, -v.z * 0.4, 1.0); }`;
+const FQ = `precision highp float; uniform sampler2D uAtl, uFuori; uniform vec4 uCella; uniform vec3 uAlfa; varying vec2 vT; varying float vDietro;
+void main() {
+  vec2 c = uCella.xy + vT * vec2(0.25, 0.5); vec4 t = texture2D(uAtl, c);
+  if (uAlfa.z > 0.5) {                                                  // il disegno intero: pieno dove c'è, niente dove non c'è
+    if (t.a < (uAlfa.z > 1.5 ? 0.06 : 0.5)) discard;
+    gl_FragColor = vec4(t.rgb / t.a * (1.0 - 0.24 * vDietro), uAlfa.z > 1.5 ? smoothstep(0.2, 0.8, t.a) : 1.0); return;   // la gamba e il braccio dietro sono un poco più scuri
+  }
+  gl_FragColor = t * (uAlfa.x * (uAlfa.y > 0.5 ? texture2D(uFuori, c).a : 1.0));
+}`;
 
 /* La distanza di ogni quadretto dal bordo della sagoma: positiva dentro il disegno, negativa fuori. */
 function distanze(ms) {
@@ -97,7 +103,7 @@ function distanze(ms) {
 }
 
 function crea(canvas) {
-  const gl = canvas.getContext('webgl', { antialias: true, depth: true, alpha: false, premultipliedAlpha: true });
+  const gl = canvas.getContext('webgl', { antialias: true, depth: true, alpha: true, premultipliedAlpha: true });
   if (!gl) throw new Error('la grafica 3D non è disponibile');
   const prog = (vs, fs) => {
     const p = gl.createProgram();
@@ -108,7 +114,7 @@ function crea(canvas) {
   };
   const P1 = prog(VS, FS), P2 = prog(VQ, FQ);
   const U = n => gl.getUniformLocation(P1, n), A = n => gl.getAttribLocation(P1, n), U2 = n => gl.getUniformLocation(P2, n);
-  const buf = {}; for (const k of ['pos', 'rest', 'nor', 'pos0', 'nor0', 'w0', 'w1', 'corr', 'zona', 'tri', 'quad']) buf[k] = gl.createBuffer();
+  const buf = {}; for (const k of ['pos', 'rest', 'nor', 'pos0', 'nor0', 'w0', 'w1', 'corr', 'zona', 'tri', 'quad', 'rete']) buf[k] = gl.createBuffer();
   const immagine = (w, h, formato) => {
     const t = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, t);
@@ -121,7 +127,7 @@ function crea(canvas) {
   const liscio = gl.getParameter(gl.SAMPLES) > 1;                      // i bordi ritagliati si possono sfumare
 
   /* ---------- lo stato ---------- */
-  const S = { corpo: 'uomo', braccia: 0, dietro: 0, gambe: 0, aderenza: 1, netto: 6, contorno: true, sporgenze: true, modo: 'pelle', sfuma: 1,
+  const S = { corpo: 'uomo', braccia: 0, dietro: 0, gambe: 0, aderenza: 1, netto: 6, contorno: true, sporgenze: true, modo: 'disegno', sfuma: 1,
     viste: VISTE.map(() => ({ fig: null, cella: null, masch: null, sd: null, hc: 0.8, specchio: false, alto: 1.8, ox: 0, oy: 0, da: null })) };
   const cam = { giro: 0, alza: 0.08, zoom: 1, scelta: -1, velo: 0.55, mostra: 'fuso', gira: false };
   let M = null, G = null, tavole = [], sporco = true, daRifare = true, quando = 0;
@@ -155,6 +161,15 @@ function crea(canvas) {
       for (let cambiato = true; cambiato;) { cambiato = false; meta.genitore.forEach((p, i) => { if (s.has(p) && !s.has(i)) { s.add(i); cambiato = true; } }); }
       return s;
     });
+    // a che parte del corpo appartiene ogni punto: 0 busto, 1 testa, 2 e 3 braccia, 4 e 5 gambe (decide l'osso che lo tira di più)
+    const capi = ['head', 'upperarm01.L', 'upperarm01.R', 'upperleg01.L', 'upperleg01.R'], parte = new Uint8Array(meta.ossa.length);
+    capi.forEach((nm, gi) => {
+      const s = new Set(M.ind[nm] === undefined ? [] : [M.ind[nm]]);
+      for (let cambiato = true; cambiato;) { cambiato = false; meta.genitore.forEach((p, i) => { if (s.has(p) && !s.has(i)) { s.add(i); cambiato = true; } }); }
+      s.forEach(b => { parte[b] = gi + 1; });
+    });
+    M.radici = [-1].concat(capi.map(nm => (M.ind[nm] === undefined ? -1 : M.ind[nm]))); M.gruppo = new Uint8Array(n);
+    for (let i = 0; i < n; i++) { let m = 0; for (let j = 1; j < 4; j++) if (sw[i * 4 + j] > sw[i * 4 + m]) m = j; M.gruppo[i] = parte[si[i * 4 + m]]; }
     M.zona = new Uint8Array(n); M.zonaG = new Uint8Array(n); M.zonaF = new Float32Array(n);
     for (let i = 0; i < n; i++) gruppi.forEach((s, g) => {
       let t = 0;
@@ -165,21 +180,30 @@ function crea(canvas) {
     daRifare = true;
   }
   /* Il corpo nella posa scelta (braccia e gambe più o meno aperte): ogni punto segue le sue ossa. */
-  function inPosa() {
+  /* Le ossa in una posa: per ogni osso, come porta un punto dalla posa di partenza (braccia a V) a quella voluta.
+     Senza `mossa` è la posa dei disegni (braccia e gambe come nei cursori); con `mossa` si aggiunge il movimento:
+     { nome dell'osso: gradi (più = indietro), ..., su: metri }. */
+  function ossaPosa(mossa) {
     const c = M.meta.corpi[S.corpo], H = c.teste, nb = H.length, R = new Float64Array(nb * 9), T = new Float64Array(nb * 3);
     const rz = { 'upperarm01.L': S.braccia, 'upperarm01.R': -S.braccia, 'upperleg01.L': S.gambe, 'upperleg01.R': -S.gambe };
     for (let i = 0; i < nb; i++) {
-      const nome = M.meta.ossa[i], a = (rz[nome] || 0) * RAD, ca = Math.cos(a), sa = Math.sin(a), d = (nome.indexOf('upperarm01') === 0 ? S.dietro : 0) * RAD, cd = Math.cos(d), sd = Math.sin(d);
+      const nome = M.meta.ossa[i], a = (rz[nome] || 0) * RAD, ca = Math.cos(a), sa = Math.sin(a);
+      const d = ((nome.indexOf('upperarm01') === 0 ? S.dietro : 0) + (mossa && mossa[nome] || 0)) * RAD, cd = Math.cos(d), sd = Math.sin(d);
       const L = [ca, -sa, 0, cd * sa, cd * ca, -sd, sd * sa, sd * ca, cd], h = H[i], p = M.meta.genitore[i];   // prima apre o chiude (di lato), poi porta avanti o indietro
       const lt = [0, 1, 2].map(r => h[r] - (L[r * 3] * h[0] + L[r * 3 + 1] * h[1] + L[r * 3 + 2] * h[2]));          // L(p) = L·(p − h) + h
-      if (p < 0) { R.set(L, i * 9); T.set(lt, i * 3); continue; }
+      if (p < 0) { R.set(L, i * 9); T.set(lt, i * 3); if (mossa) T[i * 3 + 1] += mossa.su || 0; continue; }
       const q = p * 9;
       for (let r = 0; r < 3; r++) {
         for (let k = 0; k < 3; k++) R[i * 9 + r * 3 + k] = R[q + r * 3] * L[k] + R[q + r * 3 + 1] * L[3 + k] + R[q + r * 3 + 2] * L[6 + k];
         T[i * 3 + r] = R[q + r * 3] * lt[0] + R[q + r * 3 + 1] * lt[1] + R[q + r * 3 + 2] * lt[2] + T[p * 3 + r];
       }
     }
-    const V = M.corpi[S.corpo], out = new Float32Array(M.n * 3);
+    return { R, T };
+  }
+  /* I punti della pelle portati dalle ossa: ogni punto segue fino a quattro ossa, ognuna col suo peso. */
+  function pelleSu(V, o, out) {
+    const R = o.R, T = o.T;
+    out = out || new Float32Array(M.n * 3);
     for (let i = 0; i < M.n; i++) {
       const x = V[i * 3], y = V[i * 3 + 1], z = V[i * 3 + 2];
       let X = 0, Y = 0, Z = 0;
@@ -192,6 +216,167 @@ function crea(canvas) {
       out[i * 3] = X; out[i * 3 + 1] = Y; out[i * 3 + 2] = Z;
     }
     return out;
+  }
+  function inPosa() { return pelleSu(M.corpi[S.corpo], ossaPosa(null)); }
+  /* Il passo: quanto gira ogni osso in un istante della camminata. ph = passi fatti (1 = due passi, un ciclo intero),
+     w = quanto sta camminando (0 fermo, 1 in pieno), passo = lunghezza di un passo in metri. Le gambe aprono quanto basta
+     perché il piede a terra non scivoli; il ginocchio si piega quando la gamba viene avanti; le braccia vanno al contrario. */
+  function passoOssa(m) {
+    if (!m || !(m.w > 0.001)) return null;
+    const H = M.meta.corpi[S.corpo].teste, lungo = Math.max(0.3, H[M.ind['upperleg01.L']][1] - H[M.ind['foot.L']][1]);
+    const a = 2 * Math.PI * m.ph, s = Math.sin(a), c = Math.cos(a), w = m.w;
+    const th = Math.asin(clamp((m.passo || 0.3) / 2 / lungo, 0, 0.6)) / RAD * w, gin = (9 + 1.7 * th) * w;
+    const gS = gin * Math.pow(Math.max(0, c), 1.3) + 2 * w, gD = gin * Math.pow(Math.max(0, -c), 1.3) + 2 * w;
+    return {
+      'upperleg01.L': -th * s, 'upperleg01.R': th * s, 'lowerleg01.L': gS, 'lowerleg01.R': gD, 'foot.L': -(gS - th * s) * 0.5, 'foot.R': -(gD + th * s) * 0.5,
+      'upperarm01.L': th * 1.1 * s, 'upperarm01.R': -th * 1.1 * s, 'lowerarm01.L': -(5 + 0.6 * th * Math.max(0, -s)) * w, 'lowerarm01.R': -(5 + 0.6 * th * Math.max(0, s)) * w,
+      su: -lungo * (1 - Math.cos(th * RAD * s)) - 0.006 * w
+    };
+  }
+  /* Dalla posa dei disegni a quella del passo: per ogni osso, lo spostamento da applicare alla pelle già rivestita. */
+  function inMoto(mossa) {
+    const A = ossaPosa(mossa), F = G.ossa, nb = A.T.length / 3, R = new Float64Array(nb * 9), T = new Float64Array(nb * 3);
+    for (let b = 0; b < nb; b++) {
+      const q = b * 9;
+      for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) R[q + r * 3 + k] = A.R[q + r * 3] * F.R[q + k * 3] + A.R[q + r * 3 + 1] * F.R[q + k * 3 + 1] + A.R[q + r * 3 + 2] * F.R[q + k * 3 + 2];
+      for (let r = 0; r < 3; r++) T[b * 3 + r] = A.T[b * 3 + r] - (R[q + r * 3] * F.T[b * 3] + R[q + r * 3 + 1] * F.T[b * 3 + 1] + R[q + r * 3 + 2] * F.T[b * 3 + 2]);
+    }
+    return { R, T };
+  }
+  /* Quello che sporge dal corpo è un foglio fatto di tante tessere, e ogni tessera è attaccata a delle ossa.
+     - I bordi (maniche, pantaloni, sandali: disegno che esce di poco dal corpo) seguono le ossa del punto del corpo più vicino,
+       e stanno alla sua profondità.
+     - Gli oggetti (spada, coda dei capelli: disegno che si allontana più di 9 cm) sono rigidi: tutti interi, fino a dove toccano
+       il corpo, stanno attaccati alla testa se sono sopra il collo e ai fianchi se sono sotto.
+     Ogni tessera si muove intera: tra due tessere che seguono ossa diverse può aprirsi una fessura, ma niente si tira come gomma. */
+  const NX = 40, NY = 72;
+  function rete(v, g, collo, fuori, ox0, oy0) {
+    const nc = NX * NY, pr = v.fig.width / v.fig.height, lw = v.alto * pr / 2, hw = v.hc * pr / 2, m = v.specchio ? -1 : 1;
+    const fianchi = M.ind.root || 0, testa = M.ind.head === undefined ? fianchi : M.ind.head;
+    const chi = new Int32Array(nc).fill(-1), dist = new Float32Array(nc).fill(99), pieno = new Uint8Array(nc), oggetto = new Uint8Array(nc), prof = new Float32Array(nc), coda = [];
+    const U = i => 0.5 + m * (i / NX * 2 - 1) * hw, W = j => K1 - j / NY * v.hc;
+    for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++) {
+      const q = j * NX + i, x = v.ox + ((i + 0.5) / NX * 2 - 1) * lw, y = v.oy + (j + 0.5) / NY * v.alto;
+      const a0 = Math.floor(Math.min(U(i), U(i + 1)) * MASCH), a1 = Math.ceil(Math.max(U(i), U(i + 1)) * MASCH), b0 = Math.floor(W(j + 1) * MASCH), b1 = Math.ceil(W(j) * MASCH);
+      for (let b = Math.max(0, b0); b <= Math.min(MASCH - 1, b1) && !pieno[q]; b++) for (let a = Math.max(0, a0); a <= Math.min(MASCH - 1, a1); a++) if (fuori[(oy0 + b) * MASCH * 4 + ox0 + a]) { pieno[q] = 1; break; }
+      if (!pieno[q]) continue;
+      const ix = Math.round((x - GX0) * GPM), iy = Math.round((y - GY0) * GPM);
+      let meglio = 50;
+      for (let dy = -7; dy <= 7; dy++) for (let dx = -7; dx <= 7; dx++) {
+        const a = ix + dx, b = iy + dy, d2 = dx * dx + dy * dy;
+        if (d2 >= meglio || a < 0 || b < 0 || a >= GW || b >= GH) continue;
+        const w = g.chi[b * GW + a];
+        if (w >= 0) { meglio = d2; chi[q] = w; }
+      }
+      if (chi[q] >= 0) { dist[q] = Math.sqrt(meglio); prof[q] = g.D[chi[q]]; } else { oggetto[q] = 1; coda.push(q); }
+    }
+    const vicine = q => { const i = q % NX; return [i > 0 ? q - 1 : -1, i < NX - 1 ? q + 1 : -1, q - NX, q + NX].filter(r => r >= 0 && r < nc && pieno[r]); };
+    for (let n = 0; n < coda.length; n++) for (const r of vicine(coda[n])) if (!oggetto[r] && dist[r] < dist[coda[n]]) { oggetto[r] = 1; coda.push(r); }   // dall'oggetto si scende lungo il disegno fino al corpo: anche l'attaccatura è sua
+    // l'oggetto sta tutto alla profondità del punto dove tocca il corpo
+    const giro = [], fatta = new Uint8Array(nc);
+    for (let q = 0; q < nc; q++) if (oggetto[q] && chi[q] >= 0) { fatta[q] = 1; giro.push(q); }
+    for (let n = 0; n < giro.length; n++) for (const r of vicine(giro[n])) if (oggetto[r] && !fatta[r]) { fatta[r] = 1; prof[r] = prof[giro[n]]; giro.push(r); }
+    const celle = []; for (let q = 0; q < nc; q++) if (pieno[q]) celle.push(q);
+    const nv = celle.length * 6, pos = new Float32Array(nv * 3), uv = new Float32Array(nv * 3), osso = new Uint8Array(nv * 4), peso = new Float32Array(nv * 4);
+    celle.forEach((q, n) => {
+      const i = q % NX, j = Math.floor(q / NX), c = chi[q], yc = v.oy + (j + 0.5) / NY * v.alto, su = yc > collo;
+      const zona = oggetto[q] || c < 0 ? (su ? 1 : 0) : M.zonaG[c] === 1 ? M.zonaF[c] : 0;
+      [[0, 0], [1, 0], [0, 1], [1, 0], [1, 1], [0, 1]].forEach(([di, dj], e) => {
+        const o = n * 6 + e, x = v.ox + ((i + di) / NX * 2 - 1) * lw, y = v.oy + (j + dj) / NY * v.alto;
+        pos[o * 3] = x * g.c + prof[q] * g.s; pos[o * 3 + 1] = y; pos[o * 3 + 2] = -x * g.s + prof[q] * g.c;
+        uv[o * 3] = U(i + di); uv[o * 3 + 1] = W(j + dj); uv[o * 3 + 2] = zona;
+        if (oggetto[q] || c < 0) { osso[o * 4] = su ? testa : fianchi; peso[o * 4] = 1; }
+        else for (let k = 0; k < 4; k++) { osso[o * 4 + k] = M.si[c * 4 + k]; peso[o * 4 + k] = M.sw[c * 4 + k] / 255; }
+      });
+    });
+    return { pos, uv, osso, peso, dati: new Float32Array(nv * 6) };
+  }
+  /* Il disegno intero, appoggiato piatto sul piano della sua vista: serve per vederlo in trasparenza mentre lo si allinea. */
+  function quadro(v, g) {
+    const pr = v.fig.width / v.fig.height, lw = v.alto * pr / 2, hw = v.hc * pr / 2, m = v.specchio ? -1 : 1, pos = [], uv = [];
+    for (const [sx, sy] of [[-1, 0], [1, 0], [-1, 1], [1, 0], [1, 1], [-1, 1]]) { const x = v.ox + sx * lw; pos.push(x * g.c, v.oy + sy * v.alto, -x * g.s); uv.push(0.5 + m * sx * hw, K1 - sy * v.hc, 0); }
+    const osso = new Uint8Array(24), peso = new Float32Array(24);
+    for (let i = 0; i < 6; i++) { osso[i * 4] = M.ind.root || 0; peso[i * 4] = 1; }
+    return { pos: new Float32Array(pos), uv: new Float32Array(uv), osso, peso, dati: new Float32Array(36) };
+  }
+  /* «Il disegno segue lo scheletro»: il disegno di una vista resta intero, così com'è, e diventa una rete di punti.
+     Il manichino (messo in posa e gonfiato fino al bordo del disegno) gli sta dietro e dice soltanto, per ogni punto della
+     rete, quali ossa lo muovono e quanto è vicino a chi guarda: il punto del corpo che gli sta sotto, o il più vicino.
+     - Dove due punti vicini della rete stanno sulla stessa parte del corpo (o su un'articolazione: spalla, anca, collo)
+       la rete resta unita e si piega morbida.
+     - Dove stanno su parti diverse (un braccio davanti al busto, una gamba davanti all'altra) la maglia va tutta con la parte
+       che sta davanti: così il braccio si stacca dal busto invece di tirarselo dietro come gomma.
+     - Sotto un braccio che copre il busto resta una copia del disegno ferma col busto: quando il braccio si sposta non c'è il buco.
+     - Gli oggetti (spada, coda dei capelli) sono rigidi: attaccati alla testa sopra il collo, ai fianchi sotto. */
+  const FX = 44, FY = 80;
+  function figura(v, g, collo, fuori, ox0, oy0, P, giunti) {
+    const nx = FX + 1, nc = FX * FY, pr = v.fig.width / v.fig.height, lw = v.alto * pr / 2, hw = v.hc * pr / 2, m = v.specchio ? -1 : 1;
+    const fianchi = M.ind.root || 0, testa = M.ind.head === undefined ? fianchi : M.ind.head;
+    const U = i => 0.5 + m * (i / FX * 2 - 1) * hw, W = j => K1 - j / FY * v.hc, X = i => v.ox + (i / FX * 2 - 1) * lw, Y = j => v.oy + j / FY * v.alto;
+    const dentroG = (ix, iy) => ix >= 0 && iy >= 0 && ix < GW && iy < GH;
+    const vicino = (x, y, r) => {                                         // il punto del corpo sotto (x, y) o il più vicino entro 9 cm: chi è, quanto dista, a che profondità sta
+      const ix = Math.round((x - GX0) * GPM), iy = Math.round((y - GY0) * GPM);
+      if (dentroG(ix, iy) && g.chi[iy * GW + ix] >= 0) { r[0] = g.chi[iy * GW + ix]; r[1] = 0; r[2] = g.zb[iy * GW + ix]; return; }
+      let meglio = 50; r[0] = -1; r[1] = 99; r[2] = 0;
+      for (let dy = -7; dy <= 7; dy++) for (let dx = -7; dx <= 7; dx++) {
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= meglio || !dentroG(ix + dx, iy + dy)) continue;
+        const w = g.chi[(iy + dy) * GW + ix + dx];
+        if (w >= 0) { meglio = d2; r[0] = w; }
+      }
+      if (r[0] >= 0) { r[1] = Math.sqrt(meglio); r[2] = g.D[r[0]]; }
+    };
+    const r = [0, 0, 0], vchi = new Int32Array(nx * (FY + 1)), vprof = new Float32Array(nx * (FY + 1));
+    for (let j = 0; j <= FY; j++) for (let i = 0; i <= FX; i++) { vicino(X(i), Y(j), r); vchi[j * nx + i] = r[0]; vprof[j * nx + i] = r[2]; }
+    const cchi = new Int32Array(nc).fill(-1), dist = new Float32Array(nc).fill(99), cprof = new Float32Array(nc), disegno = new Uint8Array(nc), pieno = new Uint8Array(nc), oggetto = new Uint8Array(nc), coda = [];
+    for (let j = 0; j < FY; j++) for (let i = 0; i < FX; i++) {
+      const c = j * FX + i, a0 = Math.max(0, Math.floor(Math.min(U(i), U(i + 1)) * MASCH)), a1 = Math.min(MASCH - 1, Math.ceil(Math.max(U(i), U(i + 1)) * MASCH)), b0 = Math.max(0, Math.floor(W(j + 1) * MASCH)), b1 = Math.min(MASCH - 1, Math.ceil(W(j) * MASCH));
+      for (let b = b0; b <= b1; b++) for (let a = a0; a <= a1; a++) { if (v.masch[b * MASCH + a] > 96) disegno[c] = 1; if (fuori[(oy0 + b) * MASCH * 4 + ox0 + a]) pieno[c] = 1; }
+      if (!disegno[c]) continue;
+      vicino(X(i + 0.5), Y(j + 0.5), r); cchi[c] = r[0]; dist[c] = r[1]; cprof[c] = r[2];
+      if (pieno[c] && r[0] < 0) { oggetto[c] = 1; coda.push(c); }
+    }
+    const vicine = c => { const i = c % FX; return [i > 0 ? c - 1 : -1, i < FX - 1 ? c + 1 : -1, c - FX, c + FX].filter(q => q >= 0 && q < nc && pieno[q]); };
+    for (let n = 0; n < coda.length; n++) for (const q of vicine(coda[n])) if (!oggetto[q] && dist[q] < dist[coda[n]]) { oggetto[q] = 1; coda.push(q); }   // dall'oggetto si scende lungo il disegno fino al corpo
+    const giro = [], fatta = new Uint8Array(nc);
+    for (let c = 0; c < nc; c++) if (oggetto[c] && cchi[c] >= 0) { fatta[c] = 1; giro.push(c); }
+    for (let n = 0; n < giro.length; n++) for (const q of vicine(giro[n])) if (oggetto[q] && !fatta[q]) { fatta[q] = 1; cprof[q] = cprof[giro[n]]; giro.push(q); }   // l'oggetto sta alla profondità di dove tocca il corpo
+    const sotto = [0, 1, 2, 3, 4, 5].map(() => new Int32Array(GW * GH).fill(-1));   // per ogni parte del corpo e ogni quadretto, il suo punto più avanti
+    for (let i = 0; i < M.n; i++) { const ix = Math.round(g.X[i]), iy = Math.round(g.Y[i]), s = sotto[M.gruppo[i]]; if (dentroG(ix, iy) && (s[iy * GW + ix] < 0 || g.D[i] > g.D[s[iy * GW + ix]])) s[iy * GW + ix] = i; }
+    const sottoA = (parte, x, y) => { const ix = Math.round((x - GX0) * GPM), iy = Math.round((y - GY0) * GPM); for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dentroG(ix + dx, iy + dy) && sotto[parte][(iy + dy) * GW + ix + dx] >= 0) return sotto[parte][(iy + dy) * GW + ix + dx]; return -1; };
+    const pos = [], uv = [], osso = [], peso = [];
+    const punto = (i, j, prof, chi, rigido, zona) => {
+      const x = X(i), y = Y(j);
+      pos.push(x * g.c + prof * g.s, y, -x * g.s + prof * g.c); uv.push(U(i), W(j), zona);
+      if (chi < 0) { osso.push(rigido, 0, 0, 0); peso.push(1, 0, 0, 0); } else for (let k = 0; k < 4; k++) { osso.push(M.si[chi * 4 + k]); peso.push(M.sw[chi * 4 + k] / 255); }
+    };
+    const unito = (a, b) => {
+      const ga = M.gruppo[a], gb = M.gruppo[b];
+      if (ga === gb) return true;
+      if (ga !== 0 && gb !== 0) return false;
+      const arto = ga === 0 ? b : a, q = giunti[M.gruppo[arto]];
+      return Math.hypot(P[arto * 3] - q[0], P[arto * 3 + 1] - q[1], P[arto * 3 + 2] - q[2]) < 0.17;
+    };
+    const META = [[[0, 0], [1, 0], [0, 1]], [[1, 0], [1, 1], [0, 1]]];
+    for (let j = 0; j < FY; j++) for (let i = 0; i < FX; i++) {
+      const c = j * FX + i;
+      if (!disegno[c]) continue;
+      const su = Y(j + 0.5) > collo;
+      for (const tr of META) {
+        const b = tr.map(([di, dj]) => { const q = (j + dj) * nx + i + di; return vchi[q] >= 0 ? vchi[q] : cchi[c]; });
+        if (oggetto[c] || b[0] < 0 || b[1] < 0 || b[2] < 0) { for (const [di, dj] of tr) punto(i + di, j + dj, cprof[c], -1, su ? testa : fianchi, su ? 1 : 0); continue; }
+        if (unito(b[0], b[1]) && unito(b[1], b[2]) && unito(b[0], b[2])) tr.forEach(([di, dj], e) => { const q = (j + dj) * nx + i + di; punto(i + di, j + dj, vchi[q] >= 0 ? vprof[q] : cprof[c], b[e], 0, 0); });
+        else { let capo = b[0]; for (const x of b) if (g.D[x] > g.D[capo]) capo = x; for (const [di, dj] of tr) punto(i + di, j + dj, g.D[capo], capo, 0, 0); }
+      }
+      // quello che il disegno non mostra perché sta dietro: sotto un braccio il busto (fermo col busto), e dietro una gamba o
+      // un braccio il suo gemello, che nel disegno è coperto: ne prende una copia, un poco più scura, e la muove con le sue ossa
+      const cc = cchi[c], gc = cc >= 0 ? M.gruppo[cc] : 0;
+      if (oggetto[c] || gc < 2) continue;
+      const copia = (t, scuro) => { if (t >= 0 && g.D[t] < g.D[cc] - 0.02) for (const tr of META) for (const [di, dj] of tr) punto(i + di, j + dj, g.D[t] - 0.01, t, 0, scuro); };
+      if (gc < 4) copia(sottoA(0, X(i + 0.5), Y(j + 0.5)), 0);
+      copia(sottoA(gc % 2 ? gc - 1 : gc + 1, X(i + 0.5), Y(j + 0.5)), 1);
+    }
+    return { pos: new Float32Array(pos), uv: new Float32Array(uv), osso: new Uint8Array(osso), peso: new Float32Array(peso), dati: new Float32Array(pos.length * 2) };
   }
   function normali(P) {
     const N = new Float32Array(P.length), t = M.tri;
@@ -209,7 +394,7 @@ function crea(canvas) {
   function griglia(P, ang) {
     const c = Math.cos(ang * RAD), s = Math.sin(ang * RAD), n = P.length / 3, X = new Float32Array(n), Y = new Float32Array(n), D = new Float32Array(n);
     for (let i = 0; i < n; i++) { const x = P[i * 3], z = P[i * 3 + 2]; X[i] = ((x * c - z * s) - GX0) * GPM; Y[i] = (P[i * 3 + 1] - GY0) * GPM; D[i] = x * s + z * c; }
-    const zb = new Float32Array(GW * GH).fill(-1e9), t = M.tri;
+    const zb = new Float32Array(GW * GH).fill(-1e9), chi = new Int32Array(GW * GH).fill(-1), t = M.tri;
     for (let i = 0; i < t.length; i += 3) {
       const a = t[i], b = t[i + 1], e = t[i + 2], x0 = X[a], y0 = Y[a], x1 = X[b], y1 = Y[b], x2 = X[e], y2 = Y[e];
       const ar = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
@@ -221,10 +406,10 @@ function crea(canvas) {
         const w0 = ((x1 - x) * (y2 - y) - (x2 - x) * (y1 - y)) / ar, w1 = ((x2 - x) * (y0 - y) - (x0 - x) * (y2 - y)) / ar, w2 = 1 - w0 - w1;
         if (w0 < -0.35 || w1 < -0.35 || w2 < -0.35) continue;               // un poco largo: niente buchi tra triangoli piccoli
         const d = Math.min(dm, w0 * D[a] + w1 * D[b] + w2 * D[e]), q = y * GW + x;
-        if (d > zb[q]) zb[q] = d;
+        if (d > zb[q]) { zb[q] = d; chi[q] = a; }
       }
     }
-    return { X, Y, D, zb, c, s };
+    return { X, Y, D, zb, chi, c, s };
   }
   const coperto = (g, x, y) => { const ix = Math.round((x - GX0) * GPM), iy = Math.round((y - GY0) * GPM); return ix >= 0 && iy >= 0 && ix < GW && iy < GH && g.zb[iy * GW + ix] > -1e8; };
   /* Un punto del piano della vista k cade dentro il disegno? */
@@ -347,7 +532,7 @@ function crea(canvas) {
      quello che resta fuori dal corpo. */
   function rifai() {
     daRifare = false; sporco = true;
-    const P0 = inPosa(), N0 = normali(P0);
+    const ossa = ossaPosa(null), P0 = pelleSu(M.corpi[S.corpo], ossa), N0 = normali(P0);
     let P = P0;
     if (S.aderenza > 0.001) {
       const d = gonfia(P0, N0);
@@ -355,8 +540,12 @@ function crea(canvas) {
       for (let i = 0; i < M.n; i++) for (let j = 0; j < 3; j++) P[i * 3 + j] = P0[i * 3 + j] + N0[i * 3 + j] * d[i] * S.aderenza;
     }
     const N = normali(P), W = new Float32Array(M.n * 8), voti = new Float32Array(M.n * 8), fuori = new Uint8Array(MASCH * 4 * MASCH * 2);
-    let viste = 0;
+    let viste = 0, collo = 9;
+    for (let i = 0; i < M.n; i++) if (M.zonaG[i] === 1 && M.zonaF[i] > 0.5) collo = Math.min(collo, P[i * 3 + 1]);
+    const H = M.meta.corpi[S.corpo].teste;                               // dove stanno, nella posa dei disegni, collo, spalle e anche
+    const giunti = M.radici.map(b => (b < 0 ? [0, 0, 0] : [0, 1, 2].map(r => ossa.R[b * 9 + r * 3] * H[b][0] + ossa.R[b * 9 + r * 3 + 1] * H[b][1] + ossa.R[b * 9 + r * 3 + 2] * H[b][2] + ossa.T[b * 3 + r])));
     S.viste.forEach((v, k) => {
+      v.foglio = v.figura = v.quadro = null;
       if (!v.masch) return;
       viste++;
       const g = griglia(P, VISTE[k].ang);
@@ -377,6 +566,8 @@ function crea(canvas) {
         if (pieno(ix, iy) && pieno(ix - 1, iy) && pieno(ix + 1, iy) && pieno(ix, iy - 1) && pieno(ix, iy + 1)) continue;
         fuori[(oy0 + b) * MASCH * 4 + ox0 + a] = 255;
       }
+      v.quadro = quadro(v, g);
+      if (S.modo === 'disegno') v.figura = figura(v, g, collo, fuori, ox0, oy0, P, giunti); else v.foglio = rete(v, g, collo, fuori, ox0, oy0);
     });
     for (let i = 0; i < M.n; i++) {
       let t = 0;
@@ -396,12 +587,11 @@ function crea(canvas) {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.ALPHA, MASCH * 4, MASCH * 2, 0, gl.ALPHA, gl.UNSIGNED_BYTE, fuori);
     // i perni attorno a cui testa e mani tornano verso il disegno, e l'altezza del collo
     const perni = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], zona = new Float32Array(M.n * 3);
-    let collo = 9;
-    for (let i = 0; i < M.n; i++) if (M.zonaF[i] > 0.5) { const p = perni[M.zonaG[i] - 1]; p[0] += P[i * 3]; p[1] += P[i * 3 + 2]; p[2]++; if (M.zonaG[i] === 1) collo = Math.min(collo, P[i * 3 + 1]); }
+    for (let i = 0; i < M.n; i++) if (M.zonaF[i] > 0.5) { const p = perni[M.zonaG[i] - 1]; p[0] += P[i * 3]; p[1] += P[i * 3 + 2]; p[2]++; }
     for (const p of perni) if (p[2]) { p[0] /= p[2]; p[1] /= p[2]; }
     for (let i = 0; i < M.n; i++) if (M.zonaG[i]) { const p = perni[M.zonaG[i] - 1]; zona[i * 3] = p[0]; zona[i * 3 + 1] = p[1]; zona[i * 3 + 2] = M.zonaF[i]; }
     gl.bindBuffer(gl.ARRAY_BUFFER, buf.zona); gl.bufferData(gl.ARRAY_BUFFER, zona, gl.DYNAMIC_DRAW);
-    G = { P, P0, viste, collo, testa: perni[0] };
+    G = { P, P0, viste, collo, testa: perni[0], ossa, mosso: false, punti: new Float32Array(M.n * 3) };
   }
 
   /* ---------- le tavole e le figure ---------- */
@@ -541,27 +731,64 @@ function crea(canvas) {
     return [sy * h / w, sy, 0.93, 0];
   }
   /* Il foglio piatto del disegno di una vista: quattro punti nello spazio, sul piano che passa per il centro del corpo. */
-  function foglio(k, alfa, soloFuori, parte, torna) {
-    const v = S.viste[k], c = Math.cos(VISTE[k].ang * RAD), s = Math.sin(VISTE[k].ang * RAD), pr = v.fig.width / v.fig.height;
-    const lw = v.alto * pr / 2, hw = v.hc * pr / 2, m = v.specchio ? -1 : 1, q = new Float32Array(20);
-    [[-1, 0], [1, 0], [-1, 1], [1, 1]].forEach(([sx, sy], i) => { const x = v.ox + sx * lw; q.set([x * c, v.oy + sy * v.alto, -x * s, 0.5 + m * sx * hw, K1 - sy * v.hc], i * 5); });
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf.quad); gl.bufferData(gl.ARRAY_BUFFER, q, gl.DYNAMIC_DRAW);
+  /* Disegna il foglio di una vista. Con `rel` (le ossa in movimento) ogni punto della rete segue le sue ossa. */
+  function foglio(f, k, alfa, soloFuori, torna, rel, pieno, verso) {
+    if (!f || !f.pos.length) return;
+    const nv = f.pos.length / 3, d = f.dati;
+    for (let q = 0; q < nv; q++) {
+      let x = f.pos[q * 3], y = f.pos[q * 3 + 1], z = f.pos[q * 3 + 2];
+      if (rel) {
+        let X = 0, Y = 0, Z = 0;
+        for (let e = 0; e < 4; e++) {
+          const w = f.peso[q * 4 + e];
+          if (!w) continue;
+          const b = f.osso[q * 4 + e], r = b * 9, R = rel.R, T = rel.T;
+          X += w * (R[r] * x + R[r + 1] * y + R[r + 2] * z + T[b * 3]); Y += w * (R[r + 3] * x + R[r + 4] * y + R[r + 5] * z + T[b * 3 + 1]); Z += w * (R[r + 6] * x + R[r + 7] * y + R[r + 8] * z + T[b * 3 + 2]);
+        }
+        if (verso) Y -= ((X - x) * verso[0] + (Z - z) * verso[1]) * 0.26;   // chi viene verso chi guarda scende un poco, chi si allontana sale: così il passo si legge anche di fronte e di spalle
+        x = X; y = Y; z = Z;
+      }
+      const o = q * 6;
+      d[o] = x; d[o + 1] = y; d[o + 2] = z; d[o + 3] = f.uv[q * 3]; d[o + 4] = f.uv[q * 3 + 1]; d[o + 5] = f.uv[q * 3 + 2];
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf.quad); gl.bufferData(gl.ARRAY_BUFFER, d, gl.DYNAMIC_DRAW);
     const lp = gl.getAttribLocation(P2, 'aP'), lt = gl.getAttribLocation(P2, 'aT');
-    gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 3, gl.FLOAT, false, 20, 0); gl.enableVertexAttribArray(lt); gl.vertexAttribPointer(lt, 2, gl.FLOAT, false, 20, 12);
-    gl.uniform4f(U2('uCella'), (k % 4) * 0.25, Math.floor(k / 4) * 0.5, 0, 0); gl.uniform2f(U2('uAlfa'), alfa, soloFuori ? 1 : 0);
-    gl.uniform2f(U2('uTaglio'), K1 - (G.collo - v.oy) * v.hc / v.alto, parte || 0); gl.uniform3f(U2('uTorna'), parte === 1 ? torna : 0, G.testa[0], G.testa[1]);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 3, gl.FLOAT, false, 24, 0); gl.enableVertexAttribArray(lt); gl.vertexAttribPointer(lt, 3, gl.FLOAT, false, 24, 12);
+    gl.uniform4f(U2('uCella'), (k % 4) * 0.25, Math.floor(k / 4) * 0.5, 0, 0); gl.uniform3f(U2('uAlfa'), alfa, soloFuori ? 1 : 0, pieno || 0);
+    gl.uniform3f(U2('uTorna'), torna || 0, G.testa[0], G.testa[1]);
+    if (nv) gl.drawArrays(gl.TRIANGLES, 0, nv);
+  }
+  let mossa = null;                                                       // il movimento da mostrare: { ph, w, passo }; null = fermo nella posa dei disegni
+  const RIQUADRO = 2.4, SOTTO = 0.2;                                      // il ritratto per le scene: un quadrato di 2,4 m, con 20 cm sotto i piedi
+  /* Il personaggio rivestito fotografato su fondo trasparente, girato di `giro` gradi e nel movimento `m`: è l'immagine
+     che le scene mettono sul pavimento. */
+  function ritratto(giro, m, lato) {
+    if (!M) return null;
+    if (daRifare || !G) rifai();
+    if (!G.viste) return null;
+    if (canvas.width !== lato || canvas.height !== lato) { canvas.width = lato; canvas.height = lato; }
+    mossa = m || null;
+    scena3d(((giro % 360) + 360) % 360, 0, [2 / RIQUADRO, 2 / RIQUADRO, RIQUADRO / 2 - SOTTO], -1, true);
+    sporco = true;
+    return canvas;
   }
   function disegna(dt, subito) {
     if (!M) return;
     const r = canvas.getBoundingClientRect(), dpr = Math.min(global.devicePixelRatio || 1, 2), w = Math.max(2, Math.round(r.width * dpr)), h = Math.max(2, Math.round(r.height * dpr));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; sporco = true; }
     if (cam.gira && cam.scelta < 0) { cam.giro = (cam.giro + (dt || 0) * 40) % 360; sporco = true; }
+    if (cam.cammina && cam.scelta < 0) { cam.fase = (cam.fase || 0) + (dt || 0) * 0.85; mossa = { ph: cam.fase, w: 1, passo: 0.34 }; sporco = true; } else mossa = null;
     if (daRifare && (subito || !G || performance.now() - quando > 130)) rifai();   // mentre si trascina un cursore si aspetta che si fermi
     if (!sporco || !G) return;
     sporco = false;
-    const k = cam.scelta, giro = k >= 0 ? VISTE[k].ang : cam.giro, alza = k >= 0 ? 0 : cam.alza, o = ottica();
-    const fuso = cam.mostra === 'fuso' && k < 0 && G.viste > 0;
+    const k = cam.scelta;
+    scena3d(k >= 0 ? VISTE[k].ang : cam.giro, k >= 0 ? 0 : cam.alza, ottica(), k, false);
+  }
+  function scena3d(giro, alza, o, k, trasparente) {
+    const w = canvas.width, h = canvas.height;
+    const fuso = (trasparente || cam.mostra === 'fuso') && k < 0 && G.viste > 0;
+    const passo = fuso ? passoOssa(mossa) : null, rel = passo ? inMoto(passo) : null;
+    if (rel || G.mosso) { gl.bindBuffer(gl.ARRAY_BUFFER, buf.pos); gl.bufferData(gl.ARRAY_BUFFER, rel ? pelleSu(G.P, rel, G.punti) : G.P, gl.DYNAMIC_DRAW); G.mosso = !!rel; }
     // quanto conta ogni vista da qui: di più quelle che guardano dalla stessa parte della camera
     const unica = S.modo === 'pelle', e = unica ? 0 : S.netto * 5, uv = new Float32Array(8);
     let mx = 0, tot = 0, fogli = [];
@@ -574,8 +801,22 @@ function crea(canvas) {
     if (unica) for (let i = 0; i < 8; i++) uv[i] = uv[i] >= mx && mx > 0 ? 1 : uv[i] > 0 || S.viste[i].masch ? 1e-4 : 0;   // testa e mani: il disegno del lato più vicino, da solo (gli altri solo dove quello non arriva)
     else if (mx > 0) for (let i = 0; i < 8; i++) uv[i] /= mx;
     if (unica && fogli.length) { fogli.sort((a, b) => b[1] - a[1]); fogli = [[fogli[0][0], 1]]; tot = 1; }   // con la pelle unica, di quello che sporge si mostra solo il foglio del lato più vicino
-    gl.viewport(0, 0, w, h); gl.clearColor(0.105, 0.115, 0.165, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.viewport(0, 0, w, h); if (trasparente) gl.clearColor(0, 0, 0, 0); else gl.clearColor(0.105, 0.115, 0.165, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.disable(gl.BLEND); gl.enable(gl.CULL_FACE);
+    if (fuso && S.modo === 'disegno' && fogli.length) {                   // il disegno intero del lato più vicino, mosso dallo scheletro
+      fogli.sort((a, b) => b[1] - a[1]);
+      const kv = fogli[0][0], ang = VISTE[kv].ang, ge = (ang + (((giro - ang + 540) % 360) - 180) * 0.25) * RAD;   // tra un lato e l'altro gira appena: poi passa al disegno successivo
+      const bordi = liscio && !trasparente;
+      gl.useProgram(P2); gl.disable(gl.CULL_FACE);
+      gl.uniform4f(U2('uCam'), Math.cos(ge), Math.sin(ge), Math.cos(alza), Math.sin(alza)); gl.uniform4f(U2('uOtt'), o[0], o[1], o[2], 0);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, atl); gl.uniform1i(U2('uAtl'), 0); gl.uniform1i(U2('uFuori'), 1);
+      if (bordi) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      foglio(S.viste[kv].figura, kv, 1, false, 0, rel, bordi ? 2 : 1, [Math.sin(ge), Math.cos(ge)]);
+      gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+      if (!trasparente) { gl.colorMask(false, false, false, true); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.colorMask(true, true, true, true); }
+      return;
+    }
     gl.useProgram(P1);
     for (const [nome, b, n] of [['aPos', k >= 0 ? buf.pos0 : buf.pos, 3], ['aRest', buf.rest, 3], ['aNor', k >= 0 ? buf.nor0 : buf.nor, 3], ['aCorr', buf.corr, 4], ['aZona', buf.zona, 3], ['aW0', buf.w0, 4], ['aW1', buf.w1, 4]]) { const l = A(nome); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, n, gl.FLOAT, false, 0, 0); }
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buf.tri);
@@ -593,8 +834,9 @@ function crea(canvas) {
     gl.uniform4fv(U('uAn'), ua.subarray(vicina * 4, vicina * 4 + 4)); gl.uniform4fv(U('uBn'), ub.subarray(vicina * 4, vicina * 4 + 4));
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texFuori);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, atl); gl.uniform1i(U('uAtl'), 0);
-    gl.uniform4f(U('uOpz'), fuso ? 1 : 0, fuso && liscio ? 1 : 0, unica ? S.sfuma : 0, unica && fogli.length ? 1 : 0);
-    if (fuso && liscio) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
+    const sfumati = fuso && liscio && !trasparente;                       // nel ritratto i bordi restano netti: li ammorbidisce la scena rimpicciolendolo
+    gl.uniform4f(U('uOpz'), fuso ? 1 : 0, sfumati ? 1 : 0, unica ? S.sfuma : 0, unica && fogli.length ? 1 : 0);
+    if (sfumati) gl.enable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     if (!fuso && k < 0) {                                                // il contorno del manichino nudo: il corpo un poco più grande, scuro, visto da dietro (sui disegni no: hanno già il loro)
       gl.cullFace(gl.FRONT); gl.uniform4f(U('uOtt'), o[0], o[1], o[2], 0.0045 / cam.zoom); gl.uniform4f(U('uSolo'), 0.09, 0.06, 0.1, 1);
       gl.drawElements(gl.TRIANGLES, M.tri.length, gl.UNSIGNED_SHORT, 0);
@@ -603,13 +845,15 @@ function crea(canvas) {
     gl.drawElements(gl.TRIANGLES, M.tri.length, gl.UNSIGNED_SHORT, 0);
     gl.disable(gl.SAMPLE_ALPHA_TO_COVERAGE);
     const sopra = k >= 0 && S.viste[k].masch && cam.velo > 0.01;
-    if (!sopra && !(fuso && S.sporgenze && tot > 0)) return;
-    gl.useProgram(P2); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-    gl.uniform4fv(U2('uCam'), camU); gl.uniform4f(U2('uOtt'), o[0], o[1], o[2], 0); gl.uniform1i(U2('uAtl'), 0); gl.uniform1i(U2('uFuori'), 1);
-    if (sopra) { gl.disable(gl.DEPTH_TEST); foglio(k, cam.velo, false, 0, 0); }   // il disegno della vista scelta, in trasparenza sopra il manichino
-    else if (unica) { foglio(fogli[0][0], 1, true, 2, 0); foglio(fogli[0][0], 1, true, 1, torna); }   // sotto il collo fermo; sopra (i capelli) torna con la testa
-    else for (const [i, f] of fogli.sort((a, b) => a[1] - b[1])) if (f / tot > 0.02) foglio(i, f / tot, true, 0, 0);   // quello che sporge dal corpo
-    gl.depthMask(true);
+    if (sopra || (fuso && S.sporgenze && tot > 0)) {
+      gl.useProgram(P2); gl.disable(gl.CULL_FACE); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
+      gl.uniform4fv(U2('uCam'), camU); gl.uniform4f(U2('uOtt'), o[0], o[1], o[2], 0); gl.uniform1i(U2('uAtl'), 0); gl.uniform1i(U2('uFuori'), 1);
+      if (sopra) { gl.disable(gl.DEPTH_TEST); foglio(S.viste[k].quadro, k, cam.velo, false, 0, null, 0); }   // il disegno della vista scelta, in trasparenza sopra il manichino
+      else if (unica) foglio(S.viste[fogli[0][0]].foglio, fogli[0][0], 1, true, torna, rel, 0);                         // quello che sporge dal corpo: il foglio del lato più vicino, attaccato alle ossa
+      else for (const [i, f] of fogli.sort((a, b) => a[1] - b[1])) if (f / tot > 0.02) foglio(S.viste[i].foglio, i, f / tot, true, 0, rel, 0);
+      gl.depthMask(true);
+    }
+    if (!trasparente) { gl.colorMask(false, false, false, true); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.colorMask(true, true, true, true); }   // la schermata del laboratorio è tutta piena
   }
 
   /* ---------- le dita: girare il personaggio, oppure spostare e ingrandire il disegno della vista scelta ---------- */
@@ -650,14 +894,14 @@ function crea(canvas) {
   canvas.addEventListener('wheel', ev => { ev.preventDefault(); scala(Math.exp(-ev.deltaY * 0.0012)); clearTimeout(ruota); ruota = setTimeout(() => { if (mosso) { mosso = false; cambia(); quando = 0; if (suFine) suFine(); } }, 300); }, { passive: false });
 
   /* ---------- salvare e riprendere ---------- */
-  const dati = () => ({ v: 1, corpo: S.corpo, braccia: S.braccia, dietro: S.dietro, gambe: S.gambe, aderenza: S.aderenza, netto: S.netto, contorno: S.contorno, sporgenze: S.sporgenze, modo: S.modo, sfuma: S.sfuma,
+  const dati = () => ({ v: 2, corpo: S.corpo, braccia: S.braccia, dietro: S.dietro, gambe: S.gambe, aderenza: S.aderenza, netto: S.netto, contorno: S.contorno, sporgenze: S.sporgenze, modo: S.modo, sfuma: S.sfuma,
     tavole: tavole.map(t => t.origine), viste: S.viste.map(v => (v.da ? { t: v.da[0], f: v.da[1], specchio: v.specchio, alto: +v.alto.toFixed(4), ox: +v.ox.toFixed(4), oy: +v.oy.toFixed(4) } : null)) });
   /* d = quello salvato; apri(origine) → immagine della tavola (o null se non si trova). */
   async function riprendi(d, apri) {
     const num = (x, a, b, c) => (typeof x === 'number' && isFinite(x) ? clamp(x, b, c) : a);
     tavole = []; S.viste.forEach((v, k) => togli(k));
     S.corpo = M.corpi[d.corpo] ? d.corpo : 'uomo'; S.braccia = num(d.braccia, 0, -45, 60); S.dietro = num(d.dietro, 0, -30, 50); S.gambe = num(d.gambe, 0, -10, 30);
-    S.aderenza = num(d.aderenza, 1, 0, 1.5); S.netto = num(d.netto, 6, 0, 12); S.contorno = d.contorno !== false; S.sporgenze = d.sporgenze !== false; S.modo = d.modo === 'sguardo' ? 'sguardo' : 'pelle'; S.sfuma = num(d.sfuma, 1, 0, 1);
+    S.aderenza = num(d.aderenza, 1, 0, 1.5); S.netto = num(d.netto, 6, 0, 12); S.contorno = d.contorno !== false; S.sporgenze = d.sporgenze !== false; S.modo = d.v >= 2 && (d.modo === 'pelle' || d.modo === 'sguardo') ? d.modo : 'disegno'; S.sfuma = num(d.sfuma, 1, 0, 1);
     for (const o of Array.isArray(d.tavole) ? d.tavole.slice(0, 12) : []) {
       let img = null;
       try { img = o ? await apri(o) : null; } catch (e) { img = null; }
@@ -677,6 +921,8 @@ function crea(canvas) {
 
   return { VISTE, S, cam, carica, disegna, aggiungiTavola, assegna, togli, allinea, posaDaSola, dati, riprendi,
     tavole: () => tavole, pronto: () => !!M, cambia, tocca: () => { sporco = true; }, allaFine: f => { suFine = f; },
+    ritratto, RIQUADRO, SOTTO, vestito: () => !!(M && S.viste.some(v => v.masch)),
+    svuota: () => { S.viste.forEach((v, k) => togli(k)); tavole = []; cam.scelta = -1; },
     foto: () => canvas.toDataURL('image/jpeg', 0.93) };
 }
 global.StudioLab = { crea, VISTE };

@@ -20,8 +20,10 @@ function crea(canvas) {
 
   /* ---------- personaggi: le viste, lo scheletro, i disegni pieni e quelli piatti ---------- */
   const cast = {};
+  let ilLab = () => null;                                                  // da dove si prende il Laboratorio (per i personaggi sul manichino)
   async function caricaPersonaggio(p, avanza) {
     if (cast[p.id]) return cast[p.id];
+    if (p.tipo === 'manichino') return (cast[p.id] = { lab: true });
     const cartella = p.rig.replace(/[^/]*$/, ''), rig = await (await fetch(p.rig)).json(), imgs = {}, lista = [];
     for (const k in rig) {
       lista.push([k, rig[k].immagine], [k + ':cel', rig[k].immagine.replace('.png', '_cel.png')]);
@@ -115,16 +117,71 @@ function crea(canvas) {
   }
 
   /* ---------- mettere in scena ---------- */
+  /* ---------- il personaggio del Laboratorio ----------
+     Il manichino rivestito viene fotografato a ogni istante (girato dal lato giusto, nella posa del passo) e la fotografia
+     sta in scena come un disegno ritto sul pavimento: prende la luce del dipinto e fa ombra come gli altri personaggi. */
+  function attoreLab() {
+    const gl = engine.gl, LATO = 1024, t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 4, 4, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+    const tex = { t, w: LATO, h: LATO }, mb = new AF.MeshBuilder(tex, 12), mbO = new AF.MeshBuilder(tex, 60), mbI = new AF.MeshBuilder(texImpronta, 12);
+    const a = {
+      x: 0, z: 3, terra: null, brezza: 0, guidata: true, pronta: false,
+      riparti() {}, disegni() {},
+      metti(s) {
+        a.x = s.x; a.z = s.z;
+        const L = ilLab(), cv = L ? L.ritratto(s.gradi, s.w > 0.001 ? { ph: s.ph, w: s.w, passo: s.passo } : null, LATO) : null;
+        a.pronta = !!cv;
+        if (!cv) return;
+        a.lato = L.RIQUADRO; a.sotto = L.SOTTO;
+        gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, cv);
+      },
+      costruisci() {
+        const out = [], T = a.terra, x = a.x, z = a.z;
+        if (!a.pronta) return out;
+        const meta = a.lato / 2, alto = a.lato - a.sotto;
+        if (T) {
+          const cam = T.cam, aNodo = (X, Z) => { const k = (z - cam.z) / Math.max(0.25, Z - cam.z); return [cam.x + (X - cam.x) * k, cam.y * (1 - k)]; };
+          mbI.tex = T.texImpronta; mbI.sagoma = T.colore; mbI.reset();
+          const rx = 0.44, rz = 0.2, al = -(T.contatto == null ? 0.5 : T.contatto);
+          const q = [[x - rx, z + rz, 0, 0], [x + rx, z + rz, 1, 0], [x + rx, z - rz, 1, 1], [x - rx, z - rz, 0, 1]].map(([X, Z, u, w]) => { const n = aNodo(X, Z); return [n[0], n[1], u, w]; });
+          for (const i of [0, 1, 3, 1, 2, 3]) mbI._p(q[i][0], q[i][1], q[i][2], q[i][3], al);
+          out.push(mbI);
+          const forza = (T.luce || 0) * (T.alfa == null ? 0.42 : T.alfa);
+          if (T.sole && forza > 0.01) {                                      // l'ombra portata: la sua sagoma stesa sul pavimento, dalla parte opposta al sole
+            mbO.tex = tex; mbO.sagoma = T.colore; mbO.reset();
+            const N = 8, riga = j => {
+              const y = alto * j / N, v = (alto - y) / a.lato;
+              return [-1, 1].map(s => { const X = x + s * meta - y * T.sole[0], Z = z - y * T.sole[1], n = aNodo(X, Z); return [n[0], n[1], s < 0 ? 0 : 1, v, Math.min(-0.002, -forza * (T.soleA ? T.soleA(X, Z) : 1))]; });
+            };
+            for (let j = 0; j < N; j++) { const [p0, p1] = riga(j), [p2, p3] = riga(j + 1); for (const p of [p0, p1, p2, p1, p3, p2]) mbO._p(p[0], p[1], p[2], p[3], p[4]); }
+            out.push(mbO);
+          }
+        }
+        mb.reset();
+        const c = [[x - meta, alto, 0, 0], [x + meta, alto, 1, 0], [x - meta, -a.sotto, 0, 1], [x + meta, -a.sotto, 1, 1]];
+        for (const i of [0, 1, 2, 1, 3, 2]) mb._p(c[i][0], c[i][1], c[i][2], c[i][3], 1);
+        out.push(mb);
+        return out;
+      }
+    };
+    const node = { group: 'actor', type: 'mesh', z: 3, pre: false, mirror: false, tint: TINTA, update() {}, batches() { return a.costruisci(); } };
+    return { node, attrice: a };
+  }
+
   /* scena = quella del progetto (pavimento, luce, petali, brezza si leggono dal vivo), oppure null per lo studio neutro;
      sf = il suo sfondo già caricato; pers = il personaggio del progetto, già caricato con caricaPersonaggio. */
   function monta(scena, sf, pers) {
     const c = cast[pers.id];
     const sc = scena || { pav: PAV_NEUTRO, luce: false, petali: false, brezza: 0.5 };
-    const { node, attrice } = AT.create(engine, c.rig, c.base, { z: 3, x: 0, vista: 'fronte', tint: TINTA, vento: -0.3, posaBase: pers.posa || {} });
+    const lab = pers.tipo === 'manichino';
+    const { node, attrice } = lab ? attoreLab() : AT.create(engine, c.rig, c.base, { z: 3, x: 0, vista: 'fronte', tint: TINTA, vento: -0.3, posaBase: pers.posa || {} });
     attrice.guidata = true;
     const nodes = [petali(12, 80, 0.05, 0.9, 11), petali(4.2, 34, 0.032, 0.9, 12), node, petali(0.7, 8, 0.02, 0.8, 13)];
     const scene = { setup: { focal: 1000, horizon: 643, eye: 1.2, zFacade: 30, xMin: -400, xMax: 400, zNear: 0.5 }, hazeColor: [0.92, 0.86, 0.95], ground: null, nodes };
-    M = { scena: sc, sf, pers, c, scene, node, attrice, piatto: null, luce: { investe: 0, verso: 0, liscia: null, conta: 0 } };
+    M = { scena: sc, sf, pers, c, scene, node, attrice, lab, piatto: null, luce: { investe: 0, verso: 0, liscia: null, conta: 0 } };
     engine.setScene(scene);
     engine.setBackdrop(sf.tex);
     Object.assign(engine.env, { rain: 0, wind: -0.35, fog: 0, bloom: 0.3, wet: 0, flash: 0 });
@@ -233,12 +290,15 @@ function crea(canvas) {
     S.horizon = g.H; S.focal = g.F; S.eye = g.E;
     engine.cam.x = 0; engine.cam.z = 0; engine.cam.y = g.E;
     engine.groups.petali = !!M.scena.petali;
-    if (M.piatto !== !!pe.piatto) { M.piatto = !!pe.piatto; a.disegni(disegni(M.c, M.piatto)); }
     const V = MD.VERSO[st.verso] || MD.VERSO.fronte;
-    AT.passo(st.passo || 0.27, 1);
-    AT.stile({ lato: pe.lato, su: pe.su, calcio: 1, stoffa: pe.stoffa ? 1 : 0 });
-    if (f.salto) a.riparti();
-    a.metti({ x: st.X, z: st.Z, vista: V.vista, specchio: V.specchio, ph: st.ph, w: st.w }, !!f.salto);
+    if (M.lab) a.metti({ x: st.X, z: st.Z, gradi: 360 - (st.gradi == null ? V.ang : st.gradi), ph: st.ph, w: st.w, passo: st.passo || 0.3 });   // nel Laboratorio «90» guarda a sinistra, nelle scene a destra
+    else {
+      if (M.piatto !== !!pe.piatto) { M.piatto = !!pe.piatto; a.disegni(disegni(M.c, M.piatto)); }
+      AT.passo(st.passo || 0.27, 1);
+      AT.stile({ lato: pe.lato, su: pe.su, calcio: 1, stoffa: pe.stoffa ? 1 : 0 });
+      if (f.salto) a.riparti();
+      a.metti({ x: st.X, z: st.Z, vista: V.vista, specchio: V.specchio, ph: st.ph, w: st.w }, !!f.salto);
+    }
     M.node.z = st.Z;
     if (f.dt > 0) engine.step(f.dt); else engine._fit();
     a.brezza = -0.4 * M.scena.brezza * (0.65 + 0.35 * Math.sin(engine.time * 0.37) * Math.sin(engine.time * 0.23 + 1));
@@ -249,7 +309,7 @@ function crea(canvas) {
     return c;
   }
 
-  return { engine, caricaPersonaggio, sfondo, registra, neutro, monta, geo, suolo, fotogramma, insieme, limita, vistaDiBase, baseDiVista,
+  return { engine, conLab: f => { ilLab = f; }, caricaPersonaggio, sfondo, registra, neutro, monta, geo, suolo, fotogramma, insieme, limita, vistaDiBase, baseDiVista,
     inScena: () => !!M, sfondoInScena: () => (M ? M.sf : null), PAV_NEUTRO };
 }
 
