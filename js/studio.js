@@ -64,7 +64,8 @@ function selValida() {
   else if (sel.tipo === 'battuta' && !battutaDi(sel.id)) sel = null;
 }
 function barra() {
-  $('btnAnnulla').disabled = passoStoria <= 0; $('btnRipeti').disabled = passoStoria >= storia.length - 1;
+  const nelLab = area === 'laboratorio';                                // nel laboratorio annulla e ripeti non valgono: lì ogni cosa si salva da sé
+  $('btnAnnulla').disabled = nelLab || passoStoria <= 0; $('btnRipeti').disabled = nelLab || passoStoria >= storia.length - 1;
   if (document.activeElement !== $('nomeProgetto')) $('nomeProgetto').value = P.nome;
   const m = PR.st.msg, s = $('salva');
   let locale = false; try { locale = localStorage.getItem(CHIAVE) !== null; } catch (e) { locale = false; }
@@ -77,6 +78,7 @@ function barra() {
 /* ---------- mettere in scena quello che serve all'area di lavoro ---------- */
 async function rimonta() {
   const mio = ++turno;
+  if (area === 'laboratorio') { apriLab(); return; }
   let sc = null, pe;
   if (area === 'sequenza') { const s = seq(); sc = scenaDi(s.scena); pe = persDi(s.attore.personaggio); }
   else if (area === 'scene') { sc = scenaDi(scenaSel); pe = P.personaggi[0]; }
@@ -126,11 +128,12 @@ function disegna(dt) {
   salto = false;
   sopra(g);
 }
-let ultimo = 0;
+let ultimo = 0, aMano = false;                                          // aMano: per le prove, i fotogrammi si chiedono uno a uno
 function giro(now) {
   const dt = clamp(((now - ultimo) / 1000) || 1 / 60, 0.001, 0.05);
   ultimo = now;
-  if (pronto && !document.hidden) {
+  if (area === 'laboratorio') { if (lab && lab.pronto() && !document.hidden && !aMano) lab.disegna(dt); requestAnimationFrame(giro); return; }
+  if (pronto && !document.hidden && !aMano) {
     let vivo = area !== 'sequenza';                                     // nelle altre aree la scena resta viva (petali, stoffa)
     if (area === 'sequenza' && suona) {
       t += dt; vivo = true;
@@ -411,7 +414,7 @@ function cursore(nome, o) {
   const id = 'f' + (++nf), out = el('output', { for: id, text: o.fmt(o.val) });
   const inp = el('input', { type: 'range', id, min: o.min, max: o.max, step: o.step, value: o.val,
     oninput: () => { const v = +inp.value; out.textContent = o.fmt(v); o.su(v); sporco = true; if (area === 'sequenza') tempo(); letture(); },
-    onchange: () => { fissa(); } });
+    onchange: () => { if (o.fine) o.fine(); else fissa(); } });
   return el('div', { class: 'campo riga' }, el('label', { for: id, text: nome }), out, inp);
 }
 function scelta(nome, opzioni, val, su) {
@@ -455,7 +458,7 @@ function letture() {
 function proprieta() {
   const p = $('prop');
   p.textContent = '';
-  p.append(...(area === 'sequenza' ? propSequenza() : area === 'scene' ? propScena() : propPersonaggio()).flat(3).filter(Boolean));
+  p.append(...(area === 'sequenza' ? propSequenza() : area === 'scene' ? propScena() : area === 'laboratorio' ? propLab() : propPersonaggio()).flat(3).filter(Boolean));
   letture();
 }
 function propSequenza() {
@@ -568,7 +571,8 @@ function liste() {
       })),
       el('div', { class: 'azioni' }, pulsante('Nuova scena da un\'immagine', () => scegliFile(f => caricaSfondo(f, null)))),
       nota('Uno sfondo è un\'immagine sola: PNG o JPG, meglio se larga.'));
-  } else {
+  } else if (area === 'laboratorio') listaLab(l);
+  else {
     l.append(el('h2', { text: 'PERSONAGGI' }), el('div', { class: 'voci' }, P.personaggi.map(p => el('button', { class: 'voce', type: 'button', 'aria-current': String(p.id === persSel), onclick: () => { persSel = p.id; tutto(); } }, el('b', { text: p.nome })))),
       nota('Un personaggio è fatto dalle viste della sua tavola e da uno scheletro. Per aggiungerne uno mandami la tavola in chat: lo preparo io e lo trovi qui.'));
   }
@@ -643,11 +647,124 @@ async function caricaSfondo(file, scena) {
   else avviso(PR.why(su.why) + ': l\'immagine resta finché tieni aperta la pagina.', 7000);
 }
 
+/* ---------- il laboratorio: il manichino 3D e i disegni da fargli aderire ---------- */
+const CHIAVE_LAB = 'animation-regia.laboratorio';
+/* Il personaggio di partenza: il samurai, con le figure delle due tavole già messe nelle loro viste. */
+const LAB_INIZIALE = { v: 1, corpo: 'uomo', braccia: -28, dietro: 13, gambe: 5, aderenza: 1, netto: 10, contorno: true, sporgenze: true, modo: 'pelle', sfuma: 1,
+  tavole: [{ file: 'manichino/samurai-otto-viste.png' }, { file: 'manichino/samurai-quattro-viste.png' }],
+  viste: [[1, 0, -0.0075], [0, 0, -0.015], [1, 1, -0.0125], [0, 7, -0.0175], [1, 2, 0], [0, 2, -0.0225], [1, 3, 0.0125], [0, 5, 0.045]]
+    .map(([t, f, ox]) => ({ t, f, specchio: false, alto: 1.8337, ox, oy: -0.012 })) };
+let lab = null, labAperto = false, labDaDb = null;
+const apriTavola = o => (o && o.file ? PR.image(o.file) : o && o.a ? PR.image(PR.urlOf(o.a)) : Promise.resolve(null));
+function salvaLab() {
+  if (!lab || !lab.pronto()) return;
+  const d = lab.dati();
+  try { localStorage.setItem(CHIAVE_LAB, JSON.stringify(d)); } catch (e) { /* resta in questa visita */ }
+  PR.save('laboratorio', d);
+}
+async function apriLab() {
+  avviso('');
+  if (labAperto) { if (lab) lab.tocca(); return; }
+  labAperto = true;
+  avviso('Preparo il manichino…');
+  try {
+    lab = window.StudioLab.crea($('tre'));
+    await lab.carica('manichino/');
+    let d = labDaDb;
+    if (!d) { try { d = JSON.parse(localStorage.getItem(CHIAVE_LAB) || 'null'); } catch (e) { d = null; } }
+    avviso('Leggo le tavole…');
+    await lab.riprendi(d && Array.isArray(d.viste) ? d : LAB_INIZIALE, apriTavola);
+    lab.allaFine(() => { salvaLab(); if (area === 'laboratorio') proprieta(); });
+    avviso('');
+  } catch (e) { avviso('Non riesco ad aprire il laboratorio: ' + (e && e.message || e)); lab = null; labAperto = false; return; }
+  if (area === 'laboratorio') { liste(); proprieta(); dritta(); }
+}
+function scegliVista(k) { lab.cam.scelta = lab.cam.scelta === k ? -1 : k; lab.tocca(); liste(); proprieta(); dritta(); }
+function listaLab(l) {
+  l.append(el('h2', { text: 'VISTE DEL PERSONAGGIO' }));
+  if (!lab || !lab.pronto()) { l.append(nota('Preparo il manichino…')); return; }
+  const k0 = lab.cam.scelta;
+  l.append(el('div', { class: 'voci' }, lab.VISTE.map((v, k) => el('button', { class: 'voce', type: 'button', 'aria-current': String(k === k0), onclick: () => scegliVista(k) },
+    el('i', { class: lab.S.viste[k].masch ? 'piena' : '' }), el('b', { text: v.nome }), el('small', { text: v.ang + '°' })))));
+  l.append(el('h2', { text: 'FIGURE DELLE TUE TAVOLE' }));
+  const griglia = el('div', { class: 'figure' });
+  lab.tavole().forEach((t, ti) => t.figure.forEach((f, fi) => {
+    const c = document.createElement('canvas'), s = Math.min(90 / f.width, 120 / f.height);
+    c.width = Math.max(1, Math.round(f.width * s)); c.height = Math.max(1, Math.round(f.height * s));
+    c.getContext('2d').drawImage(f, 0, 0, c.width, c.height);
+    const usata = k0 >= 0 && lab.S.viste[k0].da && lab.S.viste[k0].da[0] === ti && lab.S.viste[k0].da[1] === fi;
+    griglia.append(el('button', { type: 'button', 'aria-pressed': String(!!usata), 'aria-label': `Figura ${fi + 1} della tavola ${ti + 1}`, onclick: () => {
+      if (lab.cam.scelta < 0) { avviso('Scegli prima una vista dall\'elenco, poi tocca la figura.', 4000); return; }
+      lab.assegna(lab.cam.scelta, ti, fi); salvaLab(); liste(); proprieta(); dritta();
+    } }, c));
+  }));
+  l.append(...[griglia, el('div', { class: 'azioni' }, pulsante('Carica una tavola', () => scegliFile(caricaTavola))),
+    lab.tavole().some(t => t.manca) && nota('Una tavola caricata prima non era stata salvata: caricala di nuovo.'),
+    nota('Una tavola può avere più viste: le separo io. Scegli una vista, guarda com\'è girato il manichino e tocca la figura girata allo stesso modo.')].filter(Boolean));
+}
+async function caricaTavola(file) {
+  avviso('Leggo la tavola…');
+  const url = URL.createObjectURL(file);
+  let img = null;
+  try { img = await PR.image(url); } catch (e) { img = null; }
+  URL.revokeObjectURL(url);
+  if (!img) { avviso('Non riesco ad aprire questo file. Usa un\'immagine PNG o JPG.', 6000); return; }
+  const t = lab.aggiungiTavola(img, null);
+  avviso(t.figure.length === 1 ? 'Ho trovato una figura.' : `Ho trovato ${t.figure.length} figure.`, 4000);
+  liste();
+  let blob = file, tipo = file.type;
+  const w0 = img.naturalWidth, h0 = img.naturalHeight, k = Math.min(1, 3200 / Math.max(w0, h0));
+  if (k < 1 || !/^image\/(png|jpeg|webp)$/.test(tipo)) {
+    const cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(w0 * k)); cv.height = Math.max(1, Math.round(h0 * k));
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    tipo = 'image/png'; blob = await new Promise(res => { try { cv.toBlob(res, tipo); } catch (e) { res(null); } });
+  }
+  const su = blob ? await PR.upload(blob, tipo) : { id: null, why: 'upstream_error' };
+  if (su.id) { t.origine = { a: su.id }; salvaLab(); }
+  else avviso(PR.why(su.why) + ': la tavola resta finché tieni aperta la pagina.', 8000);
+}
+function propLab() {
+  if (!lab || !lab.pronto()) return [titolo('LABORATORIO', 'Manichino'), sezione(nota('Preparo il manichino…'))];
+  const S = lab.S, cam = lab.cam, k = cam.scelta, v = k >= 0 ? S.viste[k] : null, gradi = x => Math.round(x) + '°';
+  const geo = (nome, o) => cursore(nome, Object.assign({ fine: salvaLab }, o, { su: x => { o.su(x); lab.cambia(); } }));
+  return [titolo('LABORATORIO', k >= 0 ? lab.VISTE[k].nome : 'Personaggio sul manichino'),
+    v && sezione(v.masch ? [nota('Il disegno sta in trasparenza sopra il manichino: trascinalo finché combaciano.'),
+        spunta('Specchia il disegno', v.specchio, x => { v.specchio = x; lab.cambia(); salvaLab(); }, 'se guarda dalla parte sbagliata'),
+        geo('Grandezza del disegno', { min: 1, max: 2.8, step: 0.005, val: v.alto, fmt: x => Math.round(x * 100) + ' cm', su: x => { v.alto = x; } }),
+        cursore('Trasparenza del disegno', { min: 0, max: 1, step: 0.05, val: cam.velo, fmt: percento, su: x => { cam.velo = x; lab.tocca(); }, fine: () => {} }),
+        el('div', { class: 'azioni' }, pulsante('Allinea da sola', () => { lab.allinea(k); salvaLab(); proprieta(); }), pulsante('Togli il disegno', () => { lab.togli(k); salvaLab(); liste(); proprieta(); dritta(); }),
+          pulsante('Ho finito con questa vista', () => scegliVista(k), { class: 'b primo' }))]
+      : nota('Questa vista è vuota. Il manichino è girato come deve essere il disegno: tocca nell\'elenco la figura girata allo stesso modo.')),
+    sezione(el('h3', { text: 'Manichino' }),
+      scelta('Corpo', [['uomo', 'Uomo'], ['donna', 'Donna']], S.corpo, x => { S.corpo = x; lab.cambia(); salvaLab(); }),
+      el('div', { class: 'azioni' }, pulsante('Metti in posa da sola', () => {
+        avviso('Cerco la posa…');
+        setTimeout(() => { const ok = lab.posaDaSola(); avviso(ok ? '' : 'Mi servono il disegno di fronte, di spalle o di profilo.', 5000); salvaLab(); proprieta(); }, 30);
+      })),
+      geo('Braccia', { min: -42, max: 50, step: 1, val: S.braccia, fmt: x => (x === 0 ? 'come sono' : x < 0 ? gradi(-x) + ' più giù' : gradi(x) + ' più su'), su: x => { S.braccia = x; } }),
+      geo('Gambe', { min: -8, max: 26, step: 1, val: S.gambe, fmt: x => (x === 0 ? 'come sono' : x < 0 ? gradi(-x) + ' più chiuse' : gradi(x) + ' più aperte'), su: x => { S.gambe = x; } }),
+      geo('Braccia avanti o indietro', { min: -20, max: 40, step: 1, val: S.dietro, fmt: x => (x === 0 ? 'come sono' : x < 0 ? gradi(-x) + ' più avanti' : gradi(x) + ' più indietro'), su: x => { S.dietro = x; } }),
+      nota('Il manichino deve stare come nei disegni, così ogni disegno cade sulla parte giusta. «Metti in posa da sola» lo fa guardando i disegni di fronte, di spalle e di profilo.')),
+    sezione(el('h3', { text: 'Fusione delle viste' }),
+      scelta('Come si fondono i disegni', [['pelle', 'Pelle unica sul corpo'], ['sguardo', 'Il disegno del lato da cui guardi']], S.modo, x => { S.modo = x; lab.cambia(); salvaLab(); }),
+      nota(S.modo === 'pelle' ? 'Ogni punto del corpo prende il colore da un solo disegno, sempre lo stesso da qualunque lato guardi: il corpo gira come un oggetto vero. Testa e mani mostrano un disegno alla volta, quello del lato più vicino: il viso è sempre uno solo.'
+        : 'Da ognuno degli otto lati vedi il disegno di quel lato; girando, un disegno lascia il posto al vicino e per qualche grado i due si sovrappongono.'),
+      geo('Aderenza al disegno', { min: 0, max: 1.4, step: 0.05, val: S.aderenza, fmt: percento, su: x => { S.aderenza = x; } }),
+      nota('Dove il disegno è più largo del corpo (armatura, pantaloni, capelli) il manichino si gonfia fino al suo bordo.'),
+      S.modo === 'pelle'
+        ? cursore('Diffusione del colore sulle cuciture', { min: 0, max: 1, step: 0.05, val: S.sfuma, fmt: percento, su: x => { S.sfuma = x; lab.tocca(); }, fine: salvaLab })
+        : cursore('Passaggio tra una vista e l\'altra', { min: 0, max: 12, step: 0.5, val: S.netto, fmt: x => (x === 0 ? 'tutte insieme' : x < 4 ? 'morbido' : x < 8 ? 'medio' : 'netto'), su: x => { S.netto = x; lab.tocca(); }, fine: salvaLab }),
+      S.modo === 'pelle' && nota('Dove due disegni si incontrano sul corpo i colori non sono mai identici: la differenza si diffonde nelle due zone e la cucitura sparisce.'),
+      spunta('Mostra quello che sporge dal corpo', S.sporgenze, x => { S.sporgenze = x; lab.tocca(); salvaLab(); }, 'spada, coda dei capelli: restano piatti'),
+      el('label', { class: 'spunta' }, el('input', { type: 'checkbox', checked: cam.mostra !== 'fuso', onchange: ev => { cam.mostra = ev.target.checked ? 'nudo' : 'fuso'; lab.tocca(); } }), el('span', { text: 'Mostra la forma senza i disegni' })),
+      el('label', { class: 'spunta' }, el('input', { type: 'checkbox', checked: cam.gira, onchange: ev => { cam.gira = ev.target.checked; if (cam.gira && cam.scelta >= 0) scegliVista(cam.scelta); } }), el('span', { text: 'Gira da solo' }), el('small', { text: 'per guardarlo da tutti i lati' })))];
+}
+
 /* ---------- la barra, il trasporto, le aree ---------- */
 function trasporto() { $('btnSuona').textContent = suona ? 'Pausa' : 'Riproduci'; }
 function modo() {
   const s = area === 'sequenza';
-  $('mInq').hidden = $('mTutta').hidden = !s; $('mVedi').hidden = area !== 'scene';
+  $('mInq').hidden = $('mTutta').hidden = !s; $('mVedi').hidden = area !== 'scene'; $('btnSchermo').hidden = area === 'laboratorio';
   $('mInq').setAttribute('aria-pressed', String(!insieme)); $('mTutta').setAttribute('aria-pressed', String(insieme));
 }
 function dritta() {
@@ -663,6 +780,8 @@ function dritta() {
     else s = 'Scrivi la battuta nelle proprietà; sulla linea del tempo la sposti trascinandola.';
   } else if (area === 'scene') s = pavAttivo ? (zonaAttiva ? 'Tocca lo sfondo per aggiungere i punti della zona; trascinali per correggerli.' : 'Fai combaciare la griglia azzurra con il pavimento del dipinto, poi sposta il personaggio per controllare la grandezza.')
     : 'Trascina per guardare lo sfondo; pizzica con due dita o usa la rotellina per ingrandire.';
+  else if (area === 'laboratorio') s = !lab || !lab.pronto() ? 'Preparo il manichino…' : lab.cam.scelta < 0 ? 'Trascina per girare il personaggio; pizzica o usa la rotellina per avvicinarti. Scegli una vista per appoggiarci un disegno.'
+    : lab.S.viste[lab.cam.scelta].masch ? 'Trascina il disegno finché combacia col manichino; pizzica o usa la rotellina per ingrandirlo.' : 'Tocca una figura dell\'elenco per metterla in questa vista.';
   else s = 'Scegli una vista per controllare il disegno; «Cammina sul posto» mostra il passo.';
   $('dritta').textContent = s;
 }
@@ -718,7 +837,7 @@ function avvia(caldo) {
   try { salvato = JSON.parse(localStorage.getItem(CHIAVE) || 'null'); } catch (e) { salvato = null; }
   const da = (caldo && caldo.progetto) || salvato;
   if (da) P = MD.normalizza(da);
-  if (caldo && ['sequenza', 'scene', 'personaggi'].indexOf(caldo.area) >= 0) area = caldo.area;
+  if (caldo && ['sequenza', 'scene', 'personaggi', 'laboratorio'].indexOf(caldo.area) >= 0) area = caldo.area;
   storia = [JSON.stringify(P)]; passoStoria = 0;
   scenaSel = seq().scena; persSel = P.personaggi[0].id;
   try { palco = window.StudioPalco.crea($('scena')); }
@@ -735,13 +854,16 @@ function avvia(caldo) {
     try { localStorage.setItem(CHIAVE, storia[0]); } catch (e) { /* niente */ }
     tutto();
   }, ids: d => ((d && d.scene) || []).map(s => s && s.sfondo && s.sfondo.a).filter(Boolean) });
+  PR.open('laboratorio', { apply: dati => { if (!dati || !Array.isArray(dati.viste)) return; labDaDb = dati; if (lab && lab.pronto()) lab.riprendi(dati, apriTavola).then(() => { if (area === 'laboratorio') { liste(); proprieta(); } }); },
+    ids: d => ((d && d.tavole) || []).map(t => t && t.a).filter(Boolean) });
   PR.on(barra);
   tutto();
   let vista = null; try { vista = localStorage.getItem(CHIAVE_GUIDA); } catch (e) { vista = '1'; }
   if (!vista && !(caldo && caldo.area)) guida(true);
   requestAnimationFrame(now => { ultimo = now; requestAnimationFrame(giro); });
   // per le prove: stato e comandi a mano
-  window.STUDIO = { palco, progetto: () => P, stato: () => ({ area, t, D, sel, pronto, insieme, suona }), vai, scegli, vaiArea, aggiungi, fotogramma: dt => { if (pronto) disegna(dt || 0); } };
+  window.STUDIO = { palco, progetto: () => P, stato: () => ({ area, t, D, sel, pronto, insieme, suona }), vai, scegli, vaiArea, aggiungi, fotogramma: dt => { if (pronto) disegna(dt || 0); }, aMano: v => { aMano = !!v; }, prova, lab: () => lab,
+    avanza: nt => { if (!pronto) return; const dt = Math.max(0, nt - t); t = clamp(nt, 0, D); disegna(dt || 1 / 24); } };
 }
 const caldo = window.claude && window.claude.hot;
 if (caldo && caldo.snapshot) caldo.snapshot(() => ({ area, progetto: P }));

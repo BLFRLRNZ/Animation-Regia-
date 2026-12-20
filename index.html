@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Motore anime 2D</title>
-<meta name="claude:search" content="Animation Regia, il programma di montaggio del Motore anime 2D: tre aree di lavoro (Sequenza, Scene, Personaggi), l'anteprima al centro, le proprietà di fianco e la linea del tempo in basso con le piste Camera, Personaggio e Battute. Si fa camminare, voltare e aspettare un personaggio disegnato su uno sfondo dipinto, si scelgono le inquadrature, si scrivono i sottotitoli e si imposta il pavimento della scena. Interfaccia scura da programma di animazione, simile a un editor video.">
+<meta name="claude:search" content="Animation Regia, il programma di montaggio del Motore anime 2D: quattro aree di lavoro (Sequenza, Scene, Personaggi, Laboratorio), l'anteprima al centro, le proprietà di fianco e la linea del tempo in basso con le piste Camera, Personaggio e Battute. Si fa camminare, voltare e aspettare un personaggio disegnato su uno sfondo dipinto, si scelgono le inquadrature, si scrivono i sottotitoli e si imposta il pavimento della scena. Nel Laboratorio un manichino 3D si riveste con i disegni del personaggio visti da otto lati. Interfaccia scura da programma di animazione, simile a un editor video.">
 <link rel="artifact-thumbnail" href="thumb.jpg">
 <link href="https://fonts.googleapis.com/css2?family=Shippori+Mincho:wght@600&family=Zen+Kaku+Gothic+New:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -61,6 +61,7 @@ button,input,select,textarea{font:inherit;color:inherit}
     <button type="button" role="tab" data-area="sequenza" aria-selected="true">Sequenza</button>
     <button type="button" role="tab" data-area="scene" aria-selected="false">Scene</button>
     <button type="button" role="tab" data-area="personaggi" aria-selected="false">Personaggi</button>
+    <button type="button" role="tab" data-area="laboratorio" aria-selected="false">Laboratorio</button>
   </nav>
   <span class="spazio"></span>
   <button class="b" id="btnAnnulla" type="button" disabled>Annulla</button>
@@ -74,7 +75,10 @@ button,input,select,textarea{font:inherit;color:inherit}
 .cornice{flex:1;min-height:0;display:grid;place-items:center;container-type:size;padding:10px}
 .quadro{position:relative;width:min(100cqw - 20px,(100cqh - 20px)*16/9);aspect-ratio:16/9;background:#000;border-radius:6px;overflow:hidden;box-shadow:0 0 0 1px var(--riga);container-type:inline-size}
 .quadro canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
-#sopra{touch-action:none}
+#sopra,#tre{touch-action:none}
+#tre{display:none;cursor:grab}
+#app[data-area=laboratorio] #tre{display:block}
+#app[data-area=laboratorio] #scena,#app[data-area=laboratorio] #sopra{display:none}
 .modo{position:absolute;left:8px;top:8px;display:flex;gap:6px}
 .modo .b{min-height:28px;padding:0 10px;font-size:12.5px;background:rgba(13,15,22,.78);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
 .modo .b[aria-pressed=true]{background:var(--testo)}
@@ -85,12 +89,17 @@ button,input,select,textarea{font:inherit;color:inherit}
 .palco:fullscreen .dritta,.palco:fullscreen .modo:not(.destra){display:none}
 .palco:fullscreen .cornice{padding:0}.palco:fullscreen .quadro{width:min(100cqw,100cqh*16/9);border-radius:0;box-shadow:none}
 @media (max-width:860px){.cornice{display:block;padding:0;container-type:normal}.quadro{width:100%;border-radius:0}}
+/* nel laboratorio il personaggio sta in piedi: il riquadro prende tutto lo spazio */
+#app[data-area=laboratorio] .quadro{width:calc(100cqw - 20px);height:calc(100cqh - 20px);aspect-ratio:auto;background:#1b1d2a}
+#app[data-area=laboratorio] .voce b{white-space:normal;line-height:1.25}
+@media (max-width:860px){#app[data-area=laboratorio] .quadro{width:100%;height:auto;aspect-ratio:1/1}#app[data-area=laboratorio] .lista{order:2}}
 </style>
 <main class="palco" id="palco" aria-label="Anteprima">
   <div class="cornice">
     <div class="quadro" id="quadro">
       <canvas id="scena" role="img" aria-label="Anteprima della scena"></canvas>
       <canvas id="sopra" aria-hidden="true"></canvas>
+      <canvas id="tre" role="img" aria-label="Il manichino 3D con i disegni del personaggio"></canvas>
       <div class="modo" id="modo">
         <button class="b" id="mInq" type="button" aria-pressed="true">Inquadratura</button>
         <button class="b" id="mTutta" type="button" aria-pressed="false">Tutta la scena</button>
@@ -137,6 +146,12 @@ button,input,select,textarea{font:inherit;color:inherit}
 .passi{margin:0;padding-left:18px;font-size:12.5px;color:var(--tenue);display:flex;flex-direction:column;gap:5px}
 .passi b{color:var(--testo);font-weight:500}
 .pallino{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+.figure{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:10px}
+.figure button{padding:3px;border-radius:8px;border:1px solid var(--riga);background:#e9ebf2;cursor:pointer;aspect-ratio:3/4}
+.figure button[aria-pressed=true]{outline:2px solid var(--accento);outline-offset:1px}
+.figure canvas{width:100%;height:100%;display:block;object-fit:contain}
+.voce i{flex:none;width:9px;height:9px;border-radius:50%;border:1.5px solid var(--tenue)}
+.voce i.piena{background:var(--ok);border-color:var(--ok)}
 </style>
 <aside class="lista" id="lista" aria-label="Elenco"></aside>
 <aside class="prop" id="prop" aria-label="Proprietà"></aside>
@@ -221,6 +236,7 @@ button,input,select,textarea{font:inherit;color:inherit}
       <li>Tocca un blocco per sceglierlo: di fianco compaiono le sue <b>proprietà</b>. I punti di partenza e di arrivo si trascinano nell'anteprima.</li>
       <li>In <b>Scene</b> carichi i tuoi sfondi e imposti il pavimento, così il personaggio poggia a terra con la grandezza giusta.</li>
       <li>In <b>Personaggi</b> guardi le viste del personaggio e regoli camminata, stoffa e disegno.</li>
+      <li>In <b>Laboratorio</b> c'è il manichino 3D: gli appoggi sopra i disegni del personaggio, vista per vista, e il programma li fonde in una pelle unica sul corpo; testa e mani mostrano sempre un solo disegno, quello del lato da cui guardi.</li>
     </ol>
     <div class="azioni"><a href="classico.html">Apri la versione precedente del motore</a><button class="b primo" id="guidaChiudi" type="button">Ho capito</button></div>
   </article>
@@ -233,6 +249,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 <script src="js/tavola.js"></script>
 <script src="js/studio-modello.js"></script>
 <script src="js/studio-palco.js"></script>
+<script src="js/studio-lab.js"></script>
 <script src="js/studio.js"></script>
 </body>
 </html>
